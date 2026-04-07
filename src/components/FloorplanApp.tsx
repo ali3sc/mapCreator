@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import cv from "@techstark/opencv-js";
+import { GeoJsonMapEditor } from "./GeoJsonMapEditor";
 import { MapStage } from "./MapStage";
 import { PolygonList } from "./PolygonList";
 import { SettingsPanel } from "./SettingsPanel";
@@ -9,6 +10,7 @@ import type {
   DetectionSettings,
   DragState,
   GeoCorners,
+  GeoJsonFeatureCollection,
   NumericGeoCorners,
   PixelCorners,
   Point,
@@ -139,6 +141,8 @@ export function FloorplanApp() {
   const [dragState, setDragState] = useState<DragState>(null);
   const [isDetecting, setIsDetecting] = useState(false);
   const [status, setStatus] = useState("Upload an image to start.");
+  const [editorGeoJson, setEditorGeoJson] =
+    useState<GeoJsonFeatureCollection | null>(null);
 
   const cvModule = cv as typeof cv & { onRuntimeInitialized?: () => void };
 
@@ -325,6 +329,7 @@ export function FloorplanApp() {
     setImageName(file.name);
     setRotationDegrees(0);
     setRotationInput(0);
+    setEditorGeoJson(null);
     setPolygons([]);
     setSelectedPolygonId(null);
     setPixelCorners({
@@ -400,6 +405,7 @@ export function FloorplanApp() {
       return ((next % 360) + 360) % 360;
     });
     setRotationInput(0);
+    setEditorGeoJson(null);
     setPixelCorners({
       topLeft: null,
       topRight: null,
@@ -569,18 +575,18 @@ export function FloorplanApp() {
     return { lon, lat };
   };
 
-  const exportGeoJson = () => {
+  const buildGeoJsonFromPolygons = (): GeoJsonFeatureCollection | null => {
     if (!canExport) {
       setStatus(
         "Need polygons + all four pixel corners + valid lat/lon values before export.",
       );
-      return;
+      return null;
     }
     if (!geoTransform) {
       setStatus(
         "Corner mapping is invalid (likely crossed corner order). Recheck TL/TR/BR/BL point assignments.",
       );
-      return;
+      return null;
     }
     const sourceImage = imageRef.current;
     let imageData: ImageData | null = null;
@@ -689,8 +695,11 @@ export function FloorplanApp() {
       })
       .filter((feature) => feature.geometry.coordinates[0].length >= 4);
 
-    const geojson = { type: "FeatureCollection" as const, features };
-    const blob = new Blob([JSON.stringify(geojson, null, 2)], {
+    return { type: "FeatureCollection", features };
+  };
+
+  const downloadGeoJson = (geoJson: GeoJsonFeatureCollection) => {
+    const blob = new Blob([JSON.stringify(geoJson, null, 2)], {
       type: "application/geo+json",
     });
     const downloadUrl = URL.createObjectURL(blob);
@@ -699,7 +708,24 @@ export function FloorplanApp() {
     anchor.download = `${imageName || "floorplan"}-polygons.geojson`;
     anchor.click();
     URL.revokeObjectURL(downloadUrl);
+  };
+
+  const exportGeoJson = () => {
+    const geojson = buildGeoJsonFromPolygons();
+    if (!geojson) {
+      return;
+    }
+    downloadGeoJson(geojson);
     setStatus(`Exported ${geojson.features.length} feature(s) as GeoJSON.`);
+  };
+
+  const openMapEditor = () => {
+    const geojson = buildGeoJsonFromPolygons();
+    if (!geojson) {
+      return;
+    }
+    setEditorGeoJson(geojson);
+    setStatus(`Opened map editor with ${geojson.features.length} feature(s).`);
   };
 
   const updateGeoCorner = (
@@ -741,6 +767,7 @@ export function FloorplanApp() {
         settings={settings}
         isDetecting={isDetecting}
         canExport={canExport}
+        canOpenEditor={canExport}
         cvReady={cvReady}
         status={status}
         onImageUpload={handleImageUpload}
@@ -753,6 +780,7 @@ export function FloorplanApp() {
         onSettingsChange={updateSetting}
         onDetect={detectPolygons}
         onExport={exportGeoJson}
+        onOpenEditor={openMapEditor}
       />
       <section className="workspace">
         <MapStage
@@ -779,6 +807,17 @@ export function FloorplanApp() {
           onSelect={setSelectedPolygonId}
         />
       </section>
+      {editorGeoJson ? (
+        <div className="editor-overlay">
+          <div className="editor-modal">
+            <GeoJsonMapEditor
+              geoJson={editorGeoJson}
+              onChange={setEditorGeoJson}
+              onClose={() => setEditorGeoJson(null)}
+            />
+          </div>
+        </div>
+      ) : null}
     </main>
   );
 }

@@ -15,6 +15,7 @@ type Props = {
   settings: DetectionSettings;
   isDetecting: boolean;
   canExport: boolean;
+  canOpenEditor: boolean;
   cvReady: boolean;
   status: string;
   onImageUpload: (event: ChangeEvent<HTMLInputElement>) => void;
@@ -28,6 +29,7 @@ type Props = {
   ) => void;
   onDetect: () => void;
   onExport: () => void;
+  onOpenEditor: () => void;
 };
 
 export function SettingsPanel({
@@ -39,6 +41,7 @@ export function SettingsPanel({
   settings,
   isDetecting,
   canExport,
+  canOpenEditor,
   cvReady,
   status,
   onImageUpload,
@@ -49,6 +52,7 @@ export function SettingsPanel({
   onSettingsChange,
   onDetect,
   onExport,
+  onOpenEditor,
 }: Props) {
   return (
     <section className="panel settings-panel">
@@ -382,6 +386,9 @@ export function SettingsPanel({
           </button>
           <button type="button" onClick={onExport} disabled={!canExport}>
             Export GeoJSON
+          </button>
+          <button type="button" onClick={onOpenEditor} disabled={!canOpenEditor}>
+            Open Map Editor
           </button>
         </div>
       </div>

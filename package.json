@@ -10,7 +10,11 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@mapbox/mapbox-gl-draw": "^1.5.1",
     "@techstark/opencv-js": "^4.12.0-release.1",
+    "@turf/turf": "^7.3.4",
+    "@types/mapbox__mapbox-gl-draw": "^1.4.9",
+    "maplibre-gl": "^5.22.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4"
   },

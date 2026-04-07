@@ -45,3 +45,20 @@ export type NumericGeoCorners = {
   bottomRight: { lat: number; lon: number }
   bottomLeft: { lat: number; lon: number }
 }
+
+export type GeoJsonPolygonGeometry = {
+  type: "Polygon"
+  coordinates: number[][][]
+}
+
+export type GeoJsonFeature = {
+  type: "Feature"
+  id?: string | number
+  properties: Record<string, unknown>
+  geometry: GeoJsonPolygonGeometry
+}
+
+export type GeoJsonFeatureCollection = {
+  type: "FeatureCollection"
+  features: GeoJsonFeature[]
+}
