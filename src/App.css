@@ -1,0 +1,230 @@
+.app {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 20px;
+  display: grid;
+  gap: 16px;
+}
+
+.card {
+  background: #ffffff;
+  border: 1px solid #d9e0eb;
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.controls h1,
+.card h2 {
+  margin: 0 0 8px;
+}
+
+.muted {
+  color: #566174;
+}
+
+.control-row {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+}
+
+.grid {
+  margin-top: 12px;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+}
+
+.sub-card {
+  border: 1px solid #d9e0eb;
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.input-group,
+.coord-grid label,
+.setting-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.coord-grid,
+.setting-grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.button-group {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+button,
+input[type='file'],
+input[type='number'],
+select {
+  font: inherit;
+}
+
+button {
+  border: 1px solid #b7c2d2;
+  background: #f4f7fb;
+  border-radius: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+button:hover:enabled {
+  background: #eaf0f8;
+}
+
+button.active {
+  border-color: #2d67d9;
+  background: #dbe7ff;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+input[type='number'] {
+  border: 1px solid #b7c2d2;
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: #fff;
+}
+
+.status {
+  margin: 12px 0 0;
+  font-weight: 600;
+}
+
+.stage-wrap {
+  margin-top: 10px;
+}
+
+.stage {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+  max-width: 100%;
+}
+
+.stage img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 8px;
+  user-select: none;
+}
+
+.overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.overlay.crosshair {
+  cursor: crosshair;
+}
+
+.shape {
+  fill: rgba(55, 139, 255, 0.2);
+  stroke: rgba(25, 87, 175, 0.95);
+  stroke-width: 2;
+  cursor: pointer;
+}
+
+.shape.selected {
+  fill: rgba(255, 157, 0, 0.22);
+  stroke: rgba(201, 104, 0, 0.95);
+}
+
+.shape.disabled {
+  fill: rgba(113, 122, 138, 0.14);
+  stroke: rgba(113, 122, 138, 0.8);
+  stroke-dasharray: 4 3;
+}
+
+.corner-marker {
+  stroke: #fff;
+  stroke-width: 2;
+}
+
+.corner-marker.top-left {
+  fill: #2c9b53;
+}
+
+.corner-marker.bottom-right {
+  fill: #d44f4f;
+}
+
+.overlay text {
+  fill: #0d1726;
+  font-size: 12px;
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.vertex {
+  fill: #ffffff;
+  stroke: #111927;
+  stroke-width: 2;
+  cursor: move;
+}
+
+.hidden-canvas {
+  display: none;
+}
+
+.list-card ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.shortcut-hint {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+
+.list-card li {
+  border: 1px solid #d9e0eb;
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+}
+
+.list-card li.selected-item {
+  border-color: #f59f0b;
+  background: #fff8ea;
+}
+
+.list-card label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+@media (max-width: 680px) {
+  .coord-grid,
+  .setting-grid {
+    grid-template-columns: 1fr;
+  }
+}
