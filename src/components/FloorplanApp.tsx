@@ -1,0 +1,784 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import cv from "@techstark/opencv-js";
+import { MapStage } from "./MapStage";
+import { PolygonList } from "./PolygonList";
+import { SettingsPanel } from "./SettingsPanel";
+import { detectPolygonsFromImage } from "../detection";
+import type {
+  CornerKey,
+  DetectionSettings,
+  DragState,
+  GeoCorners,
+  NumericGeoCorners,
+  PixelCorners,
+  Point,
+  Polygon,
+} from "../types";
+import { clamp, isFiniteNumber, isTypingElement, toNumber } from "../utils";
+import "../App.css";
+
+const DEFAULT_SETTINGS: DetectionSettings = {
+  minArea: 600,
+  cannyLow: 70,
+  cannyHigh: 180,
+  detectionMode: "auto",
+  minSaturation: 25,
+  minBackgroundDiff: 14,
+  minBlobWidth: 40,
+  minBlobHeight: 40,
+  minExtent: 0.2,
+  maxComplexity: 22,
+};
+
+const CORNER_ORDER: CornerKey[] = [
+  "topLeft",
+  "topRight",
+  "bottomRight",
+  "bottomLeft",
+];
+
+const solveLinearSystem = (matrix: number[][], vector: number[]) => {
+  const size = vector.length;
+  const augmented = matrix.map((row, rowIndex) => [...row, vector[rowIndex]]);
+
+  for (let pivot = 0; pivot < size; pivot += 1) {
+    let maxRow = pivot;
+    for (let row = pivot + 1; row < size; row += 1) {
+      if (
+        Math.abs(augmented[row][pivot]) > Math.abs(augmented[maxRow][pivot])
+      ) {
+        maxRow = row;
+      }
+    }
+
+    if (Math.abs(augmented[maxRow][pivot]) < 1e-10) {
+      return null;
+    }
+
+    [augmented[pivot], augmented[maxRow]] = [
+      augmented[maxRow],
+      augmented[pivot],
+    ];
+    const pivotValue = augmented[pivot][pivot];
+
+    for (let col = pivot; col <= size; col += 1) {
+      augmented[pivot][col] /= pivotValue;
+    }
+
+    for (let row = 0; row < size; row += 1) {
+      if (row === pivot) {
+        continue;
+      }
+      const factor = augmented[row][pivot];
+      for (let col = pivot; col <= size; col += 1) {
+        augmented[row][col] -= factor * augmented[pivot][col];
+      }
+    }
+  }
+
+  return augmented.map((row) => row[size]);
+};
+
+const pointInPolygon = (x: number, y: number, polygon: Point[]) => {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+    const xi = polygon[i].x;
+    const yi = polygon[i].y;
+    const xj = polygon[j].x;
+    const yj = polygon[j].y;
+    const intersects =
+      yi > y !== yj > y &&
+      x < ((xj - xi) * (y - yi)) / (yj - yi || Number.EPSILON) + xi;
+    if (intersects) {
+      inside = !inside;
+    }
+  }
+  return inside;
+};
+
+const rgbToHex = (r: number, g: number, b: number) =>
+  `#${[r, g, b]
+    .map((channel) =>
+      Math.max(0, Math.min(255, Math.round(channel)))
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("")}`;
+
+export function FloorplanApp() {
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const imageRef = useRef<HTMLImageElement | null>(null);
+  const processCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [cvReady, setCvReady] = useState(false);
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [imageName, setImageName] = useState("");
+  const [rotationDegrees, setRotationDegrees] = useState(0);
+  const [rotationInput, setRotationInput] = useState(0);
+  const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
+  const [displaySize, setDisplaySize] = useState({ width: 0, height: 0 });
+  const [activeCornerPick, setActiveCornerPick] = useState<CornerKey | null>(
+    null,
+  );
+  const [pixelCorners, setPixelCorners] = useState<PixelCorners>({
+    topLeft: null,
+    topRight: null,
+    bottomRight: null,
+    bottomLeft: null,
+  });
+  const [geoCorners, setGeoCorners] = useState<GeoCorners>({
+    topLeft: { lat: "", lon: "" },
+    topRight: { lat: "", lon: "" },
+    bottomRight: { lat: "", lon: "" },
+    bottomLeft: { lat: "", lon: "" },
+  });
+  const [settings, setSettings] = useState<DetectionSettings>(DEFAULT_SETTINGS);
+  const [polygons, setPolygons] = useState<Polygon[]>([]);
+  const [selectedPolygonId, setSelectedPolygonId] = useState<number | null>(
+    null,
+  );
+  const [dragState, setDragState] = useState<DragState>(null);
+  const [isDetecting, setIsDetecting] = useState(false);
+  const [status, setStatus] = useState("Upload an image to start.");
+
+  const cvModule = cv as typeof cv & { onRuntimeInitialized?: () => void };
+
+  useEffect(() => {
+    if (typeof cvModule.getBuildInformation === "function") {
+      setCvReady(true);
+      return;
+    }
+    cvModule.onRuntimeInitialized = () => setCvReady(true);
+  }, [cvModule]);
+
+  useEffect(() => {
+    return () => {
+      if (imageUrl) {
+        URL.revokeObjectURL(imageUrl);
+      }
+    };
+  }, [imageUrl]);
+
+  useEffect(() => {
+    const updateDisplaySize = () => {
+      if (!imageRef.current) {
+        return;
+      }
+      const rect = imageRef.current.getBoundingClientRect();
+      setDisplaySize({
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      });
+    };
+    updateDisplaySize();
+    window.addEventListener("resize", updateDisplaySize);
+    return () => window.removeEventListener("resize", updateDisplaySize);
+  }, [imageUrl, imageSize.width, imageSize.height]);
+
+  useEffect(() => {
+    if (
+      !dragState ||
+      !stageRef.current ||
+      imageSize.width === 0 ||
+      imageSize.height === 0
+    ) {
+      return;
+    }
+    const handleMouseMove = (event: MouseEvent) => {
+      const rect = stageRef.current?.getBoundingClientRect();
+      if (!rect) {
+        return;
+      }
+      const normalizedX = clamp((event.clientX - rect.left) / rect.width, 0, 1);
+      const normalizedY = clamp((event.clientY - rect.top) / rect.height, 0, 1);
+      const x = normalizedX * imageSize.width;
+      const y = normalizedY * imageSize.height;
+      setPolygons((previous) =>
+        previous.map((polygon) =>
+          polygon.id !== dragState.polygonId
+            ? polygon
+            : {
+                ...polygon,
+                points: polygon.points.map((point, index) =>
+                  index === dragState.pointIndex ? { x, y } : point,
+                ),
+              },
+        ),
+      );
+    };
+    const handleMouseUp = () => setDragState(null);
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [dragState, imageSize.width, imageSize.height]);
+
+  useEffect(() => {
+    const handleShortcuts = (event: KeyboardEvent) => {
+      if (isTypingElement(event.target)) {
+        return;
+      }
+      if (event.key === "Escape") {
+        setSelectedPolygonId(null);
+        return;
+      }
+      if (!selectedPolygonId) {
+        return;
+      }
+      if (event.key.toLowerCase() === "x") {
+        event.preventDefault();
+        setPolygons((previous) =>
+          previous.map((polygon) =>
+            polygon.id === selectedPolygonId
+              ? { ...polygon, enabled: !polygon.enabled }
+              : polygon,
+          ),
+        );
+        setSelectedPolygonId(null);
+      }
+    };
+    window.addEventListener("keydown", handleShortcuts);
+    return () => window.removeEventListener("keydown", handleShortcuts);
+  }, [selectedPolygonId, setSelectedPolygonId]);
+
+  const validGeoCorners = useMemo<NumericGeoCorners | null>(() => {
+    const topLat = toNumber(geoCorners.topLeft.lat);
+    const topLon = toNumber(geoCorners.topLeft.lon);
+    const topRightLat = toNumber(geoCorners.topRight.lat);
+    const topRightLon = toNumber(geoCorners.topRight.lon);
+    const bottomLat = toNumber(geoCorners.bottomRight.lat);
+    const bottomLon = toNumber(geoCorners.bottomRight.lon);
+    const bottomLeftLat = toNumber(geoCorners.bottomLeft.lat);
+    const bottomLeftLon = toNumber(geoCorners.bottomLeft.lon);
+
+    if (
+      ![
+        topLat,
+        topLon,
+        topRightLat,
+        topRightLon,
+        bottomLat,
+        bottomLon,
+        bottomLeftLat,
+        bottomLeftLon,
+      ].every(isFiniteNumber)
+    ) {
+      return null;
+    }
+    return {
+      topLeft: { lat: topLat, lon: topLon },
+      topRight: { lat: topRightLat, lon: topRightLon },
+      bottomRight: { lat: bottomLat, lon: bottomLon },
+      bottomLeft: { lat: bottomLeftLat, lon: bottomLeftLon },
+    };
+  }, [geoCorners]);
+
+  const canExport =
+    polygons.some((polygon) => polygon.enabled) &&
+    Boolean(pixelCorners.topLeft) &&
+    Boolean(pixelCorners.topRight) &&
+    Boolean(pixelCorners.bottomRight) &&
+    Boolean(pixelCorners.bottomLeft) &&
+    Boolean(validGeoCorners);
+
+  const toImagePointFromMouse = (clientX: number, clientY: number) => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect || imageSize.width === 0 || imageSize.height === 0) {
+      return null;
+    }
+    return {
+      x: clamp((clientX - rect.left) / rect.width, 0, 1) * imageSize.width,
+      y: clamp((clientY - rect.top) / rect.height, 0, 1) * imageSize.height,
+    };
+  };
+
+  const convertPolygonToSvgPoints = (points: Point[]) =>
+    points
+      .map((point) => {
+        if (
+          imageSize.width === 0 ||
+          imageSize.height === 0 ||
+          displaySize.width === 0 ||
+          displaySize.height === 0
+        ) {
+          return "0,0";
+        }
+        const x = (point.x / imageSize.width) * displaySize.width;
+        const y = (point.y / imageSize.height) * displaySize.height;
+        return `${x},${y}`;
+      })
+      .join(" ");
+
+  const handleImageUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) {
+      return;
+    }
+    const objectUrl = URL.createObjectURL(file);
+    setImageUrl((previous) => {
+      if (previous) {
+        URL.revokeObjectURL(previous);
+      }
+      return objectUrl;
+    });
+    setImageName(file.name);
+    setRotationDegrees(0);
+    setRotationInput(0);
+    setPolygons([]);
+    setSelectedPolygonId(null);
+    setPixelCorners({
+      topLeft: null,
+      topRight: null,
+      bottomRight: null,
+      bottomLeft: null,
+    });
+    setStatus("Image loaded. Pick all four calibration corners.");
+  };
+
+  const rotateImage = async (deltaDegrees: number) => {
+    const image = imageRef.current;
+    if (!image || image.naturalWidth === 0 || image.naturalHeight === 0) {
+      setStatus("Load an image before rotating.");
+      return;
+    }
+
+    if (Math.abs(deltaDegrees) < 1e-6) {
+      setStatus("Rotation is 0°. Adjust slider/value, then apply.");
+      return;
+    }
+
+    const sourceWidth = image.naturalWidth;
+    const sourceHeight = image.naturalHeight;
+    const radians = (deltaDegrees * Math.PI) / 180;
+    const absCos = Math.abs(Math.cos(radians));
+    const absSin = Math.abs(Math.sin(radians));
+    const targetWidth = Math.ceil(sourceWidth * absCos + sourceHeight * absSin);
+    const targetHeight = Math.ceil(
+      sourceWidth * absSin + sourceHeight * absCos,
+    );
+
+    const canvas = document.createElement("canvas");
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      setStatus("Could not initialize rotation canvas.");
+      return;
+    }
+
+    context.translate(targetWidth / 2, targetHeight / 2);
+    context.rotate(radians);
+    context.drawImage(
+      image,
+      -sourceWidth / 2,
+      -sourceHeight / 2,
+      sourceWidth,
+      sourceHeight,
+    );
+
+    const blob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((nextBlob) => resolve(nextBlob), "image/png");
+    });
+
+    if (!blob) {
+      setStatus("Image rotation failed.");
+      return;
+    }
+
+    const nextUrl = URL.createObjectURL(blob);
+    setImageUrl((previous) => {
+      if (previous) {
+        URL.revokeObjectURL(previous);
+      }
+      return nextUrl;
+    });
+    setImageSize({ width: 0, height: 0 });
+    setDisplaySize({ width: 0, height: 0 });
+    setRotationDegrees((previous) => {
+      const next = previous + deltaDegrees;
+      return ((next % 360) + 360) % 360;
+    });
+    setRotationInput(0);
+    setPixelCorners({
+      topLeft: null,
+      topRight: null,
+      bottomRight: null,
+      bottomLeft: null,
+    });
+    setPolygons([]);
+    setSelectedPolygonId(null);
+    setActiveCornerPick(null);
+    setStatus(
+      "Image rotated. Re-pick calibration corners, then detect polygons again.",
+    );
+  };
+
+  const handleRotationInputChange = (value: number) => {
+    const safeValue = Number.isFinite(value)
+      ? Math.min(180, Math.max(-180, value))
+      : 0;
+    setRotationInput(safeValue);
+  };
+
+  const handleImageLoaded = () => {
+    if (!imageRef.current) {
+      return;
+    }
+    setImageSize({
+      width: imageRef.current.naturalWidth,
+      height: imageRef.current.naturalHeight,
+    });
+    const rect = imageRef.current.getBoundingClientRect();
+    setDisplaySize({
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    });
+  };
+
+  const handleOverlayClick = (event: React.MouseEvent<SVGSVGElement>) => {
+    if (!activeCornerPick) {
+      return;
+    }
+    const point = toImagePointFromMouse(event.clientX, event.clientY);
+    if (!point) {
+      return;
+    }
+    setPixelCorners((previous) => ({ ...previous, [activeCornerPick]: point }));
+    setActiveCornerPick(null);
+  };
+
+  const detectPolygons = () => {
+    if (!cvReady) {
+      setStatus("OpenCV is still loading. Wait a moment and try again.");
+      return;
+    }
+    if (!imageRef.current || !processCanvasRef.current) {
+      setStatus("Upload an image first.");
+      return;
+    }
+    setIsDetecting(true);
+    setStatus("Running polygon detection...");
+    window.requestAnimationFrame(() => {
+      try {
+        const result = detectPolygonsFromImage({
+          canvas: processCanvasRef.current!,
+          image: imageRef.current!,
+          imageSize,
+          settings,
+          pixelCorners,
+        });
+        setPolygons(result.polygons);
+        setSelectedPolygonId(result.polygons[0]?.id ?? null);
+        setStatus(
+          `Detected ${result.polygons.length} polygon(s) using ${result.strategyLabel}. You can click and drag vertices to edit.`,
+        );
+      } catch (error) {
+        console.error(error);
+        setStatus(
+          "Detection failed. Try adjusting thresholds or using a cleaner image.",
+        );
+      } finally {
+        setIsDetecting(false);
+      }
+    });
+  };
+
+  const geoTransform = useMemo(() => {
+    if (!validGeoCorners) {
+      return null;
+    }
+    const sourcePoints = CORNER_ORDER.map((corner) => pixelCorners[corner]);
+    if (sourcePoints.some((point) => !point)) {
+      return null;
+    }
+
+    const destinationPoints = CORNER_ORDER.map((corner) => ({
+      x: validGeoCorners[corner].lon,
+      y: validGeoCorners[corner].lat,
+    }));
+
+    const matrix: number[][] = [];
+    const vector: number[] = [];
+
+    for (let index = 0; index < sourcePoints.length; index += 1) {
+      const source = sourcePoints[index]!;
+      const destination = destinationPoints[index];
+      matrix.push([
+        source.x,
+        source.y,
+        1,
+        0,
+        0,
+        0,
+        -destination.x * source.x,
+        -destination.x * source.y,
+      ]);
+      vector.push(destination.x);
+      matrix.push([
+        0,
+        0,
+        0,
+        source.x,
+        source.y,
+        1,
+        -destination.y * source.x,
+        -destination.y * source.y,
+      ]);
+      vector.push(destination.y);
+    }
+
+    const solution = solveLinearSystem(matrix, vector);
+    if (!solution) {
+      return null;
+    }
+
+    return {
+      h11: solution[0],
+      h12: solution[1],
+      h13: solution[2],
+      h21: solution[3],
+      h22: solution[4],
+      h23: solution[5],
+      h31: solution[6],
+      h32: solution[7],
+    };
+  }, [pixelCorners, validGeoCorners]);
+
+  const toGeoPoint = (point: Point) => {
+    if (!geoTransform) {
+      return null;
+    }
+
+    const denominator =
+      geoTransform.h31 * point.x + geoTransform.h32 * point.y + 1;
+    if (Math.abs(denominator) < 1e-10) {
+      return null;
+    }
+
+    const lon =
+      (geoTransform.h11 * point.x +
+        geoTransform.h12 * point.y +
+        geoTransform.h13) /
+      denominator;
+    const lat =
+      (geoTransform.h21 * point.x +
+        geoTransform.h22 * point.y +
+        geoTransform.h23) /
+      denominator;
+    return { lon, lat };
+  };
+
+  const exportGeoJson = () => {
+    if (!canExport) {
+      setStatus(
+        "Need polygons + all four pixel corners + valid lat/lon values before export.",
+      );
+      return;
+    }
+    if (!geoTransform) {
+      setStatus(
+        "Corner mapping is invalid (likely crossed corner order). Recheck TL/TR/BR/BL point assignments.",
+      );
+      return;
+    }
+    const sourceImage = imageRef.current;
+    let imageData: ImageData | null = null;
+    if (sourceImage && imageSize.width > 0 && imageSize.height > 0) {
+      const colorCanvas = document.createElement("canvas");
+      colorCanvas.width = imageSize.width;
+      colorCanvas.height = imageSize.height;
+      const colorContext = colorCanvas.getContext("2d");
+      if (colorContext) {
+        colorContext.drawImage(
+          sourceImage,
+          0,
+          0,
+          imageSize.width,
+          imageSize.height,
+        );
+        imageData = colorContext.getImageData(
+          0,
+          0,
+          imageSize.width,
+          imageSize.height,
+        );
+      }
+    }
+
+    const features = polygons
+      .filter((polygon) => polygon.enabled)
+      .map((polygon) => {
+        let fillHex = "#999999";
+        let fillOpacity = 0.8;
+        let fillRgb: [number, number, number] = [153, 153, 153];
+
+        if (imageData && polygon.points.length >= 3) {
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          for (const point of polygon.points) {
+            minX = Math.min(minX, point.x);
+            minY = Math.min(minY, point.y);
+            maxX = Math.max(maxX, point.x);
+            maxY = Math.max(maxY, point.y);
+          }
+          const xStart = Math.max(0, Math.floor(minX));
+          const yStart = Math.max(0, Math.floor(minY));
+          const xEnd = Math.min(imageSize.width - 1, Math.ceil(maxX));
+          const yEnd = Math.min(imageSize.height - 1, Math.ceil(maxY));
+
+          const area = Math.max(1, (xEnd - xStart + 1) * (yEnd - yStart + 1));
+          const sampleStep = Math.max(1, Math.floor(Math.sqrt(area / 20000)));
+          let rSum = 0;
+          let gSum = 0;
+          let bSum = 0;
+          let aSum = 0;
+          let count = 0;
+
+          for (let y = yStart; y <= yEnd; y += sampleStep) {
+            for (let x = xStart; x <= xEnd; x += sampleStep) {
+              if (!pointInPolygon(x + 0.5, y + 0.5, polygon.points)) {
+                continue;
+              }
+              const offset = (y * imageData.width + x) * 4;
+              const alpha = imageData.data[offset + 3];
+              if (alpha < 8) {
+                continue;
+              }
+              rSum += imageData.data[offset];
+              gSum += imageData.data[offset + 1];
+              bSum += imageData.data[offset + 2];
+              aSum += alpha;
+              count += 1;
+            }
+          }
+
+          if (count > 0) {
+            const r = rSum / count;
+            const g = gSum / count;
+            const b = bSum / count;
+            const a = aSum / count;
+            fillRgb = [Math.round(r), Math.round(g), Math.round(b)];
+            fillHex = rgbToHex(r, g, b);
+            fillOpacity = Math.max(0.1, Math.min(1, a / 255));
+          }
+        }
+
+        const coordinates = polygon.points
+          .map((point) => toGeoPoint(point))
+          .filter(
+            (point): point is { lat: number; lon: number } => point !== null,
+          )
+          .map((point) => [point.lon, point.lat]);
+        if (coordinates.length >= 3) {
+          coordinates.push([...coordinates[0]]);
+        }
+        return {
+          type: "Feature" as const,
+          properties: {
+            id: polygon.id,
+            area_px: polygon.area,
+            fill: fillHex,
+            "fill-opacity": fillOpacity,
+            fill_rgb: fillRgb,
+          },
+          geometry: { type: "Polygon" as const, coordinates: [coordinates] },
+        };
+      })
+      .filter((feature) => feature.geometry.coordinates[0].length >= 4);
+
+    const geojson = { type: "FeatureCollection" as const, features };
+    const blob = new Blob([JSON.stringify(geojson, null, 2)], {
+      type: "application/geo+json",
+    });
+    const downloadUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = downloadUrl;
+    anchor.download = `${imageName || "floorplan"}-polygons.geojson`;
+    anchor.click();
+    URL.revokeObjectURL(downloadUrl);
+    setStatus(`Exported ${geojson.features.length} feature(s) as GeoJSON.`);
+  };
+
+  const updateGeoCorner = (
+    corner: CornerKey,
+    field: "lat" | "lon",
+    value: string,
+  ) => {
+    setGeoCorners((previous) => ({
+      ...previous,
+      [corner]: { ...previous[corner], [field]: value },
+    }));
+  };
+
+  const updateSetting = <K extends keyof DetectionSettings>(
+    key: K,
+    value: DetectionSettings[K],
+  ) => {
+    setSettings((previous) => ({ ...previous, [key]: value }));
+  };
+
+  const togglePolygon = (polygonId: number) => {
+    setPolygons((previous) =>
+      previous.map((polygon) =>
+        polygon.id === polygonId
+          ? { ...polygon, enabled: !polygon.enabled }
+          : polygon,
+      ),
+    );
+  };
+
+  return (
+    <main className="app">
+      <SettingsPanel
+        imageLoaded={Boolean(imageUrl)}
+        rotationDegrees={rotationDegrees}
+        rotationInput={rotationInput}
+        activeCornerPick={activeCornerPick}
+        geoCorners={geoCorners}
+        settings={settings}
+        isDetecting={isDetecting}
+        canExport={canExport}
+        cvReady={cvReady}
+        status={status}
+        onImageUpload={handleImageUpload}
+        onRotationInputChange={handleRotationInputChange}
+        onApplyRotation={() => {
+          void rotateImage(rotationInput);
+        }}
+        onCornerPick={setActiveCornerPick}
+        onGeoChange={updateGeoCorner}
+        onSettingsChange={updateSetting}
+        onDetect={detectPolygons}
+        onExport={exportGeoJson}
+      />
+      <section className="workspace">
+        <MapStage
+          imageUrl={imageUrl}
+          imageSize={imageSize}
+          displaySize={displaySize}
+          activeCornerPick={activeCornerPick}
+          pixelCorners={pixelCorners}
+          polygons={polygons}
+          selectedPolygonId={selectedPolygonId}
+          stageRef={stageRef}
+          imageRef={imageRef}
+          processCanvasRef={processCanvasRef}
+          onImageLoaded={handleImageLoaded}
+          onOverlayClick={handleOverlayClick}
+          onSelectPolygon={setSelectedPolygonId}
+          onSetDragState={setDragState}
+          convertPolygonToSvgPoints={convertPolygonToSvgPoints}
+        />
+        <PolygonList
+          polygons={polygons}
+          selectedPolygonId={selectedPolygonId}
+          onToggle={togglePolygon}
+          onSelect={setSelectedPolygonId}
+        />
+      </section>
+    </main>
+  );
+}

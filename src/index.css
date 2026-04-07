@@ -1,8 +1,21 @@
 :root {
-  font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+  --text: #0f1728;
+  --muted: #5f6f87;
+  --panel-bg: #ffffffcc;
+  --panel-elevated: #f8faff;
+  --panel-border: #d8e2f2;
+  --panel-border-soft: #e4ebf7;
+  --panel-shadow: 0 10px 30px rgba(21, 34, 56, 0.08);
+  --btn-bg: #f3f7ff;
+  --btn-hover: #e8f0ff;
+  --btn-border: #bdd0ef;
+  --input-bg: #ffffff;
+  --input-border: #c6d5ec;
+
+  font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
   line-height: 1.4;
   font-weight: 400;
-  color: #0e1726;
+  color: var(--text);
 }
 
 *,
@@ -13,7 +26,11 @@
 
 body {
   margin: 0;
-  background: #f2f5fa;
+  min-height: 100vh;
+  background:
+    radial-gradient(1400px 700px at 10% -5%, #dbe7ff 0%, transparent 60%),
+    radial-gradient(900px 500px at 100% 0%, #f8dfff 0%, transparent 50%),
+    #f5f8ff;
 }
 
 #root {

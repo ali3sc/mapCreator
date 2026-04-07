@@ -1,0 +1,47 @@
+export type Point = {
+  x: number
+  y: number
+}
+
+export type Polygon = {
+  id: number
+  points: Point[]
+  area: number
+  enabled: boolean
+}
+
+export type GeoCorner = {
+  lat: string
+  lon: string
+}
+
+export type DragState = {
+  polygonId: number
+  pointIndex: number
+} | null
+
+export type CornerKey = 'topLeft' | 'topRight' | 'bottomRight' | 'bottomLeft'
+export type DetectionMode = 'auto' | 'edge' | 'color'
+
+export type PixelCorners = Record<CornerKey, Point | null>
+export type GeoCorners = Record<CornerKey, GeoCorner>
+
+export type DetectionSettings = {
+  minArea: number
+  cannyLow: number
+  cannyHigh: number
+  detectionMode: DetectionMode
+  minSaturation: number
+  minBackgroundDiff: number
+  minBlobWidth: number
+  minBlobHeight: number
+  minExtent: number
+  maxComplexity: number
+}
+
+export type NumericGeoCorners = {
+  topLeft: { lat: number; lon: number }
+  topRight: { lat: number; lon: number }
+  bottomRight: { lat: number; lon: number }
+  bottomLeft: { lat: number; lon: number }
+}
