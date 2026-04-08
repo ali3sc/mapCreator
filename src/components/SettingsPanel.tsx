@@ -65,7 +65,7 @@ export function SettingsPanel({
       <div className="panel-block">
         <label className="input-group file-input">
           <span>Floorplan image</span>
-          <input type="file" accept="image/*" onChange={onImageUpload} />
+          <input type="file" accept="image/*,.svg" onChange={onImageUpload} />
         </label>
         <label className="input-group">
           <span>Rotate image (degrees)</span>

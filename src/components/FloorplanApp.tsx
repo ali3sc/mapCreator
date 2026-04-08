@@ -9,6 +9,10 @@ import {
   detectPolygonsFromImageByEdge,
   detectTextPointInRegionFromImage,
 } from "../detection";
+import {
+  findBestSvgTextCandidate,
+  parseSvgDetectionFromString,
+} from "../svgDetection";
 import type {
   CornerKey,
   DetectionSettings,
@@ -19,6 +23,8 @@ import type {
   PixelCorners,
   Point,
   Polygon,
+  SourceKind,
+  SvgDetectionResult,
   TextPoint,
 } from "../types";
 import { clamp, isFiniteNumber, isTypingElement, toNumber } from "../utils";
@@ -171,6 +177,13 @@ export function FloorplanApp() {
   const [cvReady, setCvReady] = useState(false);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [imageName, setImageName] = useState("");
+  const [sourceKind, setSourceKind] = useState<SourceKind>("bitmap");
+  const [svgDetection, setSvgDetection] = useState<SvgDetectionResult | null>(
+    null,
+  );
+  const [svgPolygonStyles, setSvgPolygonStyles] = useState<
+    Record<number, { fill: string | null; stroke: string | null }>
+  >({});
   const [rotationDegrees, setRotationDegrees] = useState(0);
   const [rotationInput, setRotationInput] = useState(() =>
     loadPersistedNumber(STORAGE_KEYS.rotationInput, 0),
@@ -213,7 +226,7 @@ export function FloorplanApp() {
   } | null>(null);
   const [dragState, setDragState] = useState<DragState>(null);
   const [isDetecting, setIsDetecting] = useState(false);
-  const [status, setStatus] = useState("Upload an image to start.");
+  const [status, setStatus] = useState("Upload an image or SVG to start.");
   const [editorGeoJson, setEditorGeoJson] =
     useState<GeoJsonFeatureCollection | null>(null);
 
@@ -460,10 +473,25 @@ export function FloorplanApp() {
       })
       .join(" ");
 
-  const handleImageUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) {
       return;
+    }
+    const isSvg =
+      file.type === "image/svg+xml" || file.name.toLowerCase().endsWith(".svg");
+    let parsedSvg: SvgDetectionResult | null = null;
+    if (isSvg) {
+      try {
+        parsedSvg = parseSvgDetectionFromString(await file.text());
+      } catch (error) {
+        const message =
+          error instanceof Error && error.message
+            ? error.message
+            : "SVG parsing failed.";
+        setStatus(`Could not load SVG: ${message}`);
+        return;
+      }
     }
     const objectUrl = URL.createObjectURL(file);
     setImageUrl((previous) => {
@@ -473,6 +501,18 @@ export function FloorplanApp() {
       return objectUrl;
     });
     setImageName(file.name);
+    setSourceKind(isSvg ? "svg" : "bitmap");
+    setSvgDetection(parsedSvg);
+    setSvgPolygonStyles({});
+    if (parsedSvg) {
+      setImageSize({
+        width: Math.max(1, Math.round(parsedSvg.width)),
+        height: Math.max(1, Math.round(parsedSvg.height)),
+      });
+    } else {
+      setImageSize({ width: 0, height: 0 });
+    }
+    setDisplaySize({ width: 0, height: 0 });
     setRotationDegrees(0);
     setRotationInput(0);
     setStageZoom(1);
@@ -490,7 +530,13 @@ export function FloorplanApp() {
       bottomRight: null,
       bottomLeft: null,
     });
-    setStatus("Image loaded. Pick all four calibration corners.");
+    setStatus(
+      isSvg
+        ? parsedSvg && parsedSvg.warnings.length > 0
+          ? `SVG loaded (${parsedSvg.warnings.length} warning(s)). Pick all four calibration corners, then detect polygons.`
+          : "SVG loaded. Pick all four calibration corners, then detect polygons."
+        : "Image loaded. Pick all four calibration corners.",
+    );
   };
 
   const rotateImage = async (deltaDegrees: number) => {
@@ -552,6 +598,9 @@ export function FloorplanApp() {
     });
     setImageSize({ width: 0, height: 0 });
     setDisplaySize({ width: 0, height: 0 });
+    setSourceKind("bitmap");
+    setSvgDetection(null);
+    setSvgPolygonStyles({});
     setRotationDegrees((previous) => {
       const next = previous + deltaDegrees;
       return ((next % 360) + 360) % 360;
@@ -596,9 +645,17 @@ export function FloorplanApp() {
     if (!imageRef.current) {
       return;
     }
+    const loadedWidth =
+      sourceKind === "svg" && svgDetection
+        ? svgDetection.width
+        : imageRef.current.naturalWidth;
+    const loadedHeight =
+      sourceKind === "svg" && svgDetection
+        ? svgDetection.height
+        : imageRef.current.naturalHeight;
     setImageSize({
-      width: imageRef.current.naturalWidth,
-      height: imageRef.current.naturalHeight,
+      width: loadedWidth,
+      height: loadedHeight,
     });
     const rect = imageRef.current.getBoundingClientRect();
     setDisplaySize({
@@ -639,6 +696,23 @@ export function FloorplanApp() {
     };
   };
 
+  const getSelectionPolygonPoints = () => {
+    if (
+      !pixelCorners.topLeft ||
+      !pixelCorners.topRight ||
+      !pixelCorners.bottomRight ||
+      !pixelCorners.bottomLeft
+    ) {
+      return null;
+    }
+    return [
+      pixelCorners.topLeft,
+      pixelCorners.topRight,
+      pixelCorners.bottomRight,
+      pixelCorners.bottomLeft,
+    ];
+  };
+
   const detectTextInRegion = async ({
     regionPoints,
     outputPoint,
@@ -650,6 +724,66 @@ export function FloorplanApp() {
     polygonId: number | null;
     sourceLabel: string;
   }) => {
+    if (sourceKind === "svg") {
+      if (!svgDetection) {
+        setStatus("SVG data is unavailable. Re-upload the SVG and try again.");
+        return;
+      }
+      setIsDetecting(true);
+      setStatus(`Detecting text in ${sourceLabel}...`);
+      try {
+        const widthLimit = Math.max(1, imageSize.width || svgDetection.width);
+        const heightLimit = Math.max(1, imageSize.height || svgDetection.height);
+        const selectionPolygon = getSelectionPolygonPoints();
+        const textPool = selectionPolygon
+          ? svgDetection.textNodes.filter((node) =>
+              pointInPolygon(node.point.x, node.point.y, selectionPolygon),
+            )
+          : svgDetection.textNodes;
+        const candidate = findBestSvgTextCandidate(
+          regionPoints,
+          textPool,
+        );
+        if (!candidate?.value) {
+          setStatus(`No readable text found in ${sourceLabel}.`);
+          return;
+        }
+        let nextSelectedId = 0;
+        setTextPoints((previous) => {
+          const nextId = Math.max(0, ...previous.map((item) => item.id)) + 1;
+          nextSelectedId = nextId;
+          const nextPoint: TextPoint = {
+            id: nextId,
+            point: candidate.point,
+            title: candidate.value,
+            confidence: 100,
+            polygonId,
+            bbox: {
+              x: clamp(Math.round(candidate.point.x) - 1, 0, widthLimit - 1),
+              y: clamp(Math.round(candidate.point.y) - 1, 0, heightLimit - 1),
+              width: 3,
+              height: 3,
+            },
+            enabled: true,
+          };
+          if (polygonId === null) {
+            return [...previous, nextPoint];
+          }
+          const filtered = previous.filter((item) => item.polygonId !== polygonId);
+          return [...filtered, nextPoint];
+        });
+        setSelectedTextPointId(nextSelectedId || null);
+        setSelectedPolygonId(null);
+        setStatus(`Detected text "${candidate.value}" in ${sourceLabel}.`);
+      } catch (error) {
+        console.error("SVG region text detection failed:", error);
+        setStatus("Text detection failed for selected region.");
+      } finally {
+        setIsDetecting(false);
+      }
+      return;
+    }
+
     if (!cvReady) {
       setStatus("OpenCV is still loading. Wait a moment and try again.");
       return;
@@ -837,6 +971,106 @@ export function FloorplanApp() {
   };
 
   const detectPolygons = () => {
+    if (sourceKind === "svg") {
+      if (!svgDetection) {
+        setStatus("SVG data is unavailable. Re-upload the SVG and try again.");
+        return;
+      }
+      setIsDetecting(true);
+      setStatus("Running polygon detection...");
+      window.requestAnimationFrame(() => {
+        try {
+          const widthLimit = Math.max(1, imageSize.width || svgDetection.width);
+          const heightLimit = Math.max(1, imageSize.height || svgDetection.height);
+          const selectionPolygon = getSelectionPolygonPoints();
+          const normalized = svgDetection.polygons
+            .map((candidate) => ({
+              points: candidate.points,
+              area: Math.abs(
+                candidate.points.reduce((sum, point, index) => {
+                  const next = candidate.points[(index + 1) % candidate.points.length];
+                  return sum + point.x * next.y - next.x * point.y;
+                }, 0) / 2,
+              ),
+              fill: candidate.fill,
+              stroke: candidate.stroke,
+            }))
+            .filter((candidate) => {
+              if (candidate.points.length < 3 || candidate.area <= 1) {
+                return false;
+              }
+              if (!selectionPolygon) {
+                return true;
+              }
+              const center = getPolygonCenter({
+                id: 0,
+                points: candidate.points,
+                area: candidate.area,
+                enabled: true,
+              });
+              return pointInPolygon(center.x, center.y, selectionPolygon);
+            })
+            .sort((left, right) => right.area - left.area);
+          const textPool = selectionPolygon
+            ? svgDetection.textNodes.filter((node) =>
+                pointInPolygon(node.point.x, node.point.y, selectionPolygon),
+              )
+            : svgDetection.textNodes;
+          const nextPolygons: Polygon[] = normalized.map((candidate, index) => ({
+            id: index + 1,
+            points: candidate.points,
+            area: candidate.area,
+            enabled: true,
+          }));
+          const styleMap: Record<number, { fill: string | null; stroke: string | null }> =
+            {};
+          normalized.forEach((candidate, index) => {
+            styleMap[index + 1] = { fill: candidate.fill, stroke: candidate.stroke };
+          });
+          const autoTextPoints: TextPoint[] = [];
+          nextPolygons.forEach((polygon, index) => {
+            const candidate = findBestSvgTextCandidate(polygon.points, textPool);
+            if (!candidate) {
+              return;
+            }
+            autoTextPoints.push({
+              id: index + 1,
+              point: candidate.point,
+              title: candidate.value,
+              confidence: 100,
+              polygonId: polygon.id,
+              bbox: {
+                x: clamp(Math.round(candidate.point.x) - 1, 0, widthLimit - 1),
+                y: clamp(Math.round(candidate.point.y) - 1, 0, heightLimit - 1),
+                width: 3,
+                height: 3,
+              },
+              enabled: true,
+            });
+          });
+          setPolygons(nextPolygons);
+          setSvgPolygonStyles(styleMap);
+          setTextPoints(autoTextPoints);
+          setSelectedPolygonId(nextPolygons[0]?.id ?? null);
+          setSelectedTextPointId(null);
+          setDrawRectMode(false);
+          setDrawRectStart(null);
+          setDrawRectDraft(null);
+          setStatus(
+            `Detected ${nextPolygons.length} polygon(s) using native SVG parsing.${selectionPolygon ? " Applied selected-corner ROI." : ""}${svgDetection.warnings.length > 0 ? ` ${svgDetection.warnings.length} warning(s) for unsupported SVG elements.` : ""} Press T to detect text in selected polygon or R to draw a text region.`,
+          );
+        } catch (error) {
+          const details =
+            error instanceof Error && error.message ? ` (${error.message})` : "";
+          console.error("SVG polygon detection failed:", error);
+          setStatus(`SVG detection failed.${details}`);
+        } finally {
+          setIsDetecting(false);
+        }
+      });
+      return;
+    }
+
     if (!cvReady) {
       setStatus("OpenCV is still loading. Wait a moment and try again.");
       return;
@@ -912,6 +1146,7 @@ export function FloorplanApp() {
               }))
             : result.polygons;
         setPolygons(scaledPolygons);
+        setSvgPolygonStyles({});
         setTextPoints([]);
         setSelectedPolygonId(scaledPolygons[0]?.id ?? null);
         setSelectedTextPointId(null);
@@ -1073,8 +1308,18 @@ export function FloorplanApp() {
         let fillHex = "#999999";
         let fillOpacity = 0.8;
         let fillRgb: [number, number, number] = [153, 153, 153];
+        const svgStyle = svgPolygonStyles[polygon.id];
+        const svgFill = svgStyle?.fill?.trim() ?? null;
+        const useSvgFill =
+          sourceKind === "svg" &&
+          svgFill !== null &&
+          svgFill !== "" &&
+          svgFill.toLowerCase() !== "none";
 
-        if (imageData && polygon.points.length >= 3) {
+        if (useSvgFill) {
+          fillHex = svgFill!;
+          fillOpacity = 1;
+        } else if (imageData && polygon.points.length >= 3) {
           let minX = Infinity;
           let minY = Infinity;
           let maxX = -Infinity;
@@ -1258,7 +1503,7 @@ export function FloorplanApp() {
         isDetecting={isDetecting}
         canExport={canExport}
         canOpenEditor={canExport}
-        cvReady={cvReady}
+        cvReady={cvReady || sourceKind === "svg"}
         status={status}
         onImageUpload={handleImageUpload}
         onRotationInputChange={handleRotationInputChange}

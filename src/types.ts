@@ -32,6 +32,7 @@ export type DragState = {
 
 export type CornerKey = "topLeft" | "topRight" | "bottomRight" | "bottomLeft";
 export type DetectionMode = "color" | "edge";
+export type SourceKind = "bitmap" | "svg";
 
 export type PixelCorners = Record<CornerKey, Point | null>;
 export type GeoCorners = Record<CornerKey, GeoCorner>;
@@ -49,6 +50,30 @@ export type DetectionSettings = {
   textNotchCloseIterations: number;
   textHoleFillMinArea: number;
   textHoleFillAreaMultiplier: number;
+};
+
+export type SvgGeometrySource = "rect" | "polygon" | "path";
+
+export type SvgPolygonCandidate = {
+  id: string;
+  source: SvgGeometrySource;
+  points: Point[];
+  fill: string | null;
+  stroke: string | null;
+};
+
+export type SvgTextCandidate = {
+  id: string;
+  value: string;
+  point: Point;
+};
+
+export type SvgDetectionResult = {
+  width: number;
+  height: number;
+  polygons: SvgPolygonCandidate[];
+  textNodes: SvgTextCandidate[];
+  warnings: string[];
 };
 
 export type NumericGeoCorners = {
