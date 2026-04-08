@@ -10,6 +10,16 @@ export type Polygon = {
   enabled: boolean;
 };
 
+export type TextPoint = {
+  id: number;
+  point: Point;
+  title: string;
+  confidence: number;
+  polygonId: number | null;
+  bbox: { x: number; y: number; width: number; height: number };
+  enabled: boolean;
+};
+
 export type GeoCorner = {
   lat: string;
   lon: string;
@@ -53,11 +63,16 @@ export type GeoJsonPolygonGeometry = {
   coordinates: number[][][];
 };
 
+export type GeoJsonPointGeometry = {
+  type: "Point";
+  coordinates: number[];
+};
+
 export type GeoJsonFeature = {
   type: "Feature";
   id?: string | number;
   properties: Record<string, unknown>;
-  geometry: GeoJsonPolygonGeometry;
+  geometry: GeoJsonPolygonGeometry | GeoJsonPointGeometry;
 };
 
 export type GeoJsonFeatureCollection = {

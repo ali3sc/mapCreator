@@ -7,6 +7,7 @@ import { SettingsPanel } from "./SettingsPanel";
 import {
   detectPolygonsFromImageByColor,
   detectPolygonsFromImageByEdge,
+  detectTextPointInRegionFromImage,
 } from "../detection";
 import type {
   CornerKey,
@@ -18,6 +19,7 @@ import type {
   PixelCorners,
   Point,
   Polygon,
+  TextPoint,
 } from "../types";
 import { clamp, isFiniteNumber, isTypingElement, toNumber } from "../utils";
 import "../App.css";
@@ -194,9 +196,21 @@ export function FloorplanApp() {
     loadDetectionSettings,
   );
   const [polygons, setPolygons] = useState<Polygon[]>([]);
+  const [textPoints, setTextPoints] = useState<TextPoint[]>([]);
   const [selectedPolygonId, setSelectedPolygonId] = useState<number | null>(
     null,
   );
+  const [selectedTextPointId, setSelectedTextPointId] = useState<number | null>(
+    null,
+  );
+  const [drawRectMode, setDrawRectMode] = useState(false);
+  const [drawRectStart, setDrawRectStart] = useState<Point | null>(null);
+  const [drawRectDraft, setDrawRectDraft] = useState<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
   const [dragState, setDragState] = useState<DragState>(null);
   const [isDetecting, setIsDetecting] = useState(false);
   const [status, setStatus] = useState("Upload an image to start.");
@@ -317,26 +331,66 @@ export function FloorplanApp() {
       }
       if (event.key === "Escape") {
         setSelectedPolygonId(null);
+        setSelectedTextPointId(null);
+        setDrawRectMode(false);
+        setDrawRectStart(null);
+        setDrawRectDraft(null);
         return;
       }
-      if (!selectedPolygonId) {
+      if (event.key.toLowerCase() === "r") {
+        event.preventDefault();
+        const enable = !drawRectMode;
+        setDrawRectMode(enable);
+        setDrawRectStart(null);
+        setDrawRectDraft(null);
+        setSelectedPolygonId(null);
+        setSelectedTextPointId(null);
+        setStatus(
+          enable
+            ? "Rectangle text mode enabled. Drag on the image to OCR a region."
+            : "Rectangle text mode disabled.",
+        );
+        return;
+      }
+      if (event.key.toLowerCase() === "t" && selectedPolygonId) {
+        event.preventDefault();
+        detectTextInSelectedPolygon();
+        return;
+      }
+      if (!selectedPolygonId && !selectedTextPointId) {
         return;
       }
       if (event.key.toLowerCase() === "x") {
         event.preventDefault();
-        setPolygons((previous) =>
-          previous.map((polygon) =>
-            polygon.id === selectedPolygonId
-              ? { ...polygon, enabled: !polygon.enabled }
-              : polygon,
-          ),
-        );
+        if (selectedPolygonId) {
+          setPolygons((previous) =>
+            previous.map((polygon) =>
+              polygon.id === selectedPolygonId
+                ? { ...polygon, enabled: !polygon.enabled }
+                : polygon,
+            ),
+          );
+        } else if (selectedTextPointId) {
+          setTextPoints((previous) =>
+            previous.map((textPoint) =>
+              textPoint.id === selectedTextPointId
+                ? { ...textPoint, enabled: !textPoint.enabled }
+                : textPoint,
+            ),
+          );
+        }
         setSelectedPolygonId(null);
+        setSelectedTextPointId(null);
       }
     };
     window.addEventListener("keydown", handleShortcuts);
     return () => window.removeEventListener("keydown", handleShortcuts);
-  }, [selectedPolygonId, setSelectedPolygonId]);
+  }, [
+    selectedPolygonId,
+    selectedTextPointId,
+    drawRectMode,
+    setSelectedPolygonId,
+  ]);
 
   const validGeoCorners = useMemo<NumericGeoCorners | null>(() => {
     const topLat = toNumber(geoCorners.topLeft.lat);
@@ -424,7 +478,12 @@ export function FloorplanApp() {
     setStageZoom(1);
     setEditorGeoJson(null);
     setPolygons([]);
+    setTextPoints([]);
     setSelectedPolygonId(null);
+    setSelectedTextPointId(null);
+    setDrawRectMode(false);
+    setDrawRectStart(null);
+    setDrawRectDraft(null);
     setPixelCorners({
       topLeft: null,
       topRight: null,
@@ -507,7 +566,12 @@ export function FloorplanApp() {
       bottomLeft: null,
     });
     setPolygons([]);
+    setTextPoints([]);
     setSelectedPolygonId(null);
+    setSelectedTextPointId(null);
+    setDrawRectMode(false);
+    setDrawRectStart(null);
+    setDrawRectDraft(null);
     setActiveCornerPick(null);
     setStatus(
       "Image rotated. Re-pick calibration corners, then detect polygons again.",
@@ -544,6 +608,9 @@ export function FloorplanApp() {
   };
 
   const handleOverlayClick = (event: React.MouseEvent<SVGSVGElement>) => {
+    if (drawRectMode) {
+      return;
+    }
     if (!activeCornerPick) {
       return;
     }
@@ -553,6 +620,220 @@ export function FloorplanApp() {
     }
     setPixelCorners((previous) => ({ ...previous, [activeCornerPick]: point }));
     setActiveCornerPick(null);
+  };
+
+  const getPolygonCenter = (polygon: Polygon): Point => {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const point of polygon.points) {
+      minX = Math.min(minX, point.x);
+      minY = Math.min(minY, point.y);
+      maxX = Math.max(maxX, point.x);
+      maxY = Math.max(maxY, point.y);
+    }
+    return {
+      x: (minX + maxX) / 2,
+      y: (minY + maxY) / 2,
+    };
+  };
+
+  const detectTextInRegion = async ({
+    regionPoints,
+    outputPoint,
+    polygonId,
+    sourceLabel,
+  }: {
+    regionPoints: Point[];
+    outputPoint: Point;
+    polygonId: number | null;
+    sourceLabel: string;
+  }) => {
+    if (!cvReady) {
+      setStatus("OpenCV is still loading. Wait a moment and try again.");
+      return;
+    }
+    if (!imageRef.current || !processCanvasRef.current) {
+      setStatus("Upload an image first.");
+      return;
+    }
+    if (
+      imageSize.width <= 0 ||
+      imageSize.height <= 0 ||
+      imageRef.current.naturalWidth <= 0 ||
+      imageRef.current.naturalHeight <= 0
+    ) {
+      setStatus("Image is still loading. Wait a moment, then try again.");
+      return;
+    }
+
+    setIsDetecting(true);
+    setStatus(`Detecting text in ${sourceLabel}...`);
+    try {
+      // TEMP: keep OCR at full resolution for testing.
+      // const longestSide = Math.max(imageSize.width, imageSize.height);
+      // const detectionScale =
+      //   longestSide > MAX_DETECTION_DIMENSION
+      //     ? MAX_DETECTION_DIMENSION / longestSide
+      //     : 1;
+      const detectionScale = 1;
+      const detectionSize = {
+        width: Math.max(1, Math.round(imageSize.width * detectionScale)),
+        height: Math.max(1, Math.round(imageSize.height * detectionScale)),
+      };
+      const scaledRegionPoints =
+        detectionScale < 1
+          ? regionPoints.map((point) => ({
+              x: point.x * detectionScale,
+              y: point.y * detectionScale,
+            }))
+          : regionPoints;
+      const scaledOutputPoint =
+        detectionScale < 1
+          ? { x: outputPoint.x * detectionScale, y: outputPoint.y * detectionScale }
+          : outputPoint;
+
+      const detected = await detectTextPointInRegionFromImage({
+        canvas: processCanvasRef.current!,
+        image: imageRef.current!,
+        imageSize: detectionSize,
+        regionPoints: scaledRegionPoints,
+        outputPoint: scaledOutputPoint,
+        polygonId,
+      });
+      if (!detected) {
+        setStatus(`No readable text found in ${sourceLabel}.`);
+        return;
+      }
+
+      const inverseScale = detectionScale > 0 ? 1 / detectionScale : 1;
+      const scaledTextPoint =
+        detectionScale < 1
+          ? {
+              ...detected,
+              point: {
+                x: clamp(
+                  Math.round(detected.point.x * inverseScale),
+                  0,
+                  imageSize.width - 1,
+                ),
+                y: clamp(
+                  Math.round(detected.point.y * inverseScale),
+                  0,
+                  imageSize.height - 1,
+                ),
+              },
+              bbox: {
+                x: clamp(
+                  Math.round(detected.bbox.x * inverseScale),
+                  0,
+                  imageSize.width - 1,
+                ),
+                y: clamp(
+                  Math.round(detected.bbox.y * inverseScale),
+                  0,
+                  imageSize.height - 1,
+                ),
+                width: Math.max(1, Math.round(detected.bbox.width * inverseScale)),
+                height: Math.max(1, Math.round(detected.bbox.height * inverseScale)),
+              },
+            }
+          : detected;
+
+      let nextSelectedId = 0;
+      setTextPoints((previous) => {
+        const nextId = Math.max(0, ...previous.map((item) => item.id)) + 1;
+        nextSelectedId = nextId;
+        const nextPoint = { ...scaledTextPoint, id: nextId };
+        if (polygonId === null) {
+          return [...previous, nextPoint];
+        }
+        const filtered = previous.filter((item) => item.polygonId !== polygonId);
+        return [...filtered, nextPoint];
+      });
+      setSelectedTextPointId(nextSelectedId || null);
+      setSelectedPolygonId(null);
+      setStatus(`Detected text "${scaledTextPoint.title}" in ${sourceLabel}.`);
+    } catch (error) {
+      console.error("Region text detection failed:", error);
+      setStatus("Text detection failed for selected region.");
+    } finally {
+      setIsDetecting(false);
+    }
+  };
+
+  const detectTextInSelectedPolygon = () => {
+    if (!selectedPolygonId) {
+      setStatus("Select a polygon first, then press T.");
+      return;
+    }
+    const polygon = polygons.find((item) => item.id === selectedPolygonId);
+    if (!polygon) {
+      setStatus("Selected polygon no longer exists.");
+      return;
+    }
+    void detectTextInRegion({
+      regionPoints: polygon.points,
+      outputPoint: getPolygonCenter(polygon),
+      polygonId: polygon.id,
+      sourceLabel: "selected polygon",
+    });
+  };
+
+  const handleOverlayMouseDown = (event: React.MouseEvent<SVGSVGElement>) => {
+    if (!drawRectMode || activeCornerPick) {
+      return;
+    }
+    const point = toImagePointFromMouse(event.clientX, event.clientY);
+    if (!point) {
+      return;
+    }
+    event.preventDefault();
+    setDrawRectStart(point);
+    setDrawRectDraft({ x: point.x, y: point.y, width: 0, height: 0 });
+  };
+
+  const handleOverlayMouseMove = (event: React.MouseEvent<SVGSVGElement>) => {
+    if (!drawRectMode || !drawRectStart) {
+      return;
+    }
+    const point = toImagePointFromMouse(event.clientX, event.clientY);
+    if (!point) {
+      return;
+    }
+    const x = Math.min(drawRectStart.x, point.x);
+    const y = Math.min(drawRectStart.y, point.y);
+    const width = Math.abs(point.x - drawRectStart.x);
+    const height = Math.abs(point.y - drawRectStart.y);
+    setDrawRectDraft({ x, y, width, height });
+  };
+
+  const handleOverlayMouseUp = () => {
+    if (!drawRectMode || !drawRectStart || !drawRectDraft) {
+      return;
+    }
+    const { x, y, width, height } = drawRectDraft;
+    setDrawRectStart(null);
+    setDrawRectDraft(null);
+    if (width < 4 || height < 4) {
+      setStatus("Rectangle too small. Drag a larger region.");
+      return;
+    }
+
+    setDrawRectMode(false);
+    const regionPoints: Point[] = [
+      { x, y },
+      { x: x + width, y },
+      { x: x + width, y: y + height },
+      { x, y: y + height },
+    ];
+    void detectTextInRegion({
+      regionPoints,
+      outputPoint: { x: x + width / 2, y: y + height / 2 },
+      polygonId: null,
+      sourceLabel: "drawn rectangle",
+    });
   };
 
   const detectPolygons = () => {
@@ -631,9 +912,14 @@ export function FloorplanApp() {
               }))
             : result.polygons;
         setPolygons(scaledPolygons);
+        setTextPoints([]);
         setSelectedPolygonId(scaledPolygons[0]?.id ?? null);
+        setSelectedTextPointId(null);
+        setDrawRectMode(false);
+        setDrawRectStart(null);
+        setDrawRectDraft(null);
         setStatus(
-          `Detected ${scaledPolygons.length} polygon(s) using ${result.strategyLabel}.${detectionScale < 1 ? ` Processed at ${Math.round(detectionScale * 100)}% scale for performance.` : ""} You can click and drag vertices to edit.`,
+          `Detected ${scaledPolygons.length} polygon(s) using ${result.strategyLabel}.${detectionScale < 1 ? ` Processed at ${Math.round(detectionScale * 100)}% scale for performance.` : ""} Press T to detect text in selected polygon or R to draw a text region.`,
         );
       } catch (error) {
         let details = "";
@@ -742,7 +1028,9 @@ export function FloorplanApp() {
     return { lon, lat };
   };
 
-  const buildGeoJsonFromPolygons = (): GeoJsonFeatureCollection | null => {
+  const buildGeoJsonFromPolygons = ({
+    includeTextPoints = true,
+  }: { includeTextPoints?: boolean } = {}): GeoJsonFeatureCollection | null => {
     if (!canExport) {
       setStatus(
         "Need polygons + all four pixel corners + valid lat/lon values before export.",
@@ -779,7 +1067,7 @@ export function FloorplanApp() {
       }
     }
 
-    const features = polygons
+    const polygonFeatures = polygons
       .filter((polygon) => polygon.enabled)
       .map((polygon) => {
         let fillHex = "#999999";
@@ -850,6 +1138,7 @@ export function FloorplanApp() {
         }
         return {
           type: "Feature" as const,
+          id: polygon.id,
           properties: {
             id: polygon.id,
             area_px: polygon.area,
@@ -862,7 +1151,41 @@ export function FloorplanApp() {
       })
       .filter((feature) => feature.geometry.coordinates[0].length >= 4);
 
-    return { type: "FeatureCollection", features };
+    const textPointFeatures: GeoJsonFeatureCollection["features"] =
+      includeTextPoints && textPoints.length > 0
+        ? textPoints
+            .filter((textPoint) => textPoint.enabled)
+            .map((textPoint) => {
+              const geoPoint = toGeoPoint(textPoint.point);
+              if (!geoPoint) {
+                return null;
+              }
+              return {
+                type: "Feature" as const,
+                id: `text-${textPoint.id}`,
+                properties: {
+                  id: `text-${textPoint.id}`,
+                  title: textPoint.title,
+                  confidence: textPoint.confidence,
+                  polygon_id: textPoint.polygonId,
+                  bbox_px: textPoint.bbox,
+                },
+                geometry: {
+                  type: "Point" as const,
+                  coordinates: [geoPoint.lon, geoPoint.lat],
+                },
+              };
+            })
+            .filter(
+              (feature): feature is NonNullable<typeof feature> =>
+                feature !== null,
+            )
+        : [];
+
+    return {
+      type: "FeatureCollection",
+      features: [...polygonFeatures, ...textPointFeatures],
+    };
   };
 
   const downloadGeoJson = (geoJson: GeoJsonFeatureCollection) => {
@@ -878,7 +1201,7 @@ export function FloorplanApp() {
   };
 
   const exportGeoJson = () => {
-    const geojson = buildGeoJsonFromPolygons();
+    const geojson = buildGeoJsonFromPolygons({ includeTextPoints: true });
     if (!geojson) {
       return;
     }
@@ -887,7 +1210,7 @@ export function FloorplanApp() {
   };
 
   const openMapEditor = () => {
-    const geojson = buildGeoJsonFromPolygons();
+    const geojson = buildGeoJsonFromPolygons({ includeTextPoints: true });
     if (!geojson) {
       return;
     }
@@ -958,22 +1281,39 @@ export function FloorplanApp() {
           activeCornerPick={activeCornerPick}
           pixelCorners={pixelCorners}
           polygons={polygons}
+          textPoints={textPoints}
           selectedPolygonId={selectedPolygonId}
+          selectedTextPointId={selectedTextPointId}
           stageRef={stageRef}
           imageRef={imageRef}
           processCanvasRef={processCanvasRef}
           onImageLoaded={handleImageLoaded}
           onOverlayClick={handleOverlayClick}
-          onSelectPolygon={setSelectedPolygonId}
+          onOverlayMouseDown={handleOverlayMouseDown}
+          onOverlayMouseMove={handleOverlayMouseMove}
+          onOverlayMouseUp={handleOverlayMouseUp}
+          onSelectPolygon={(polygonId) => {
+            setSelectedPolygonId(polygonId);
+            setSelectedTextPointId(null);
+          }}
+          onSelectTextPoint={(textPointId) => {
+            setSelectedTextPointId(textPointId);
+            setSelectedPolygonId(null);
+          }}
           onSetDragState={setDragState}
           onZoomChange={handleStageZoomChange}
           convertPolygonToSvgPoints={convertPolygonToSvgPoints}
+          drawRectMode={drawRectMode}
+          drawRectDraft={drawRectDraft}
         />
         <PolygonList
           polygons={polygons}
           selectedPolygonId={selectedPolygonId}
           onToggle={togglePolygon}
-          onSelect={setSelectedPolygonId}
+          onSelect={(polygonId) => {
+            setSelectedPolygonId(polygonId);
+            setSelectedTextPointId(null);
+          }}
         />
       </section>
       {editorGeoJson ? (

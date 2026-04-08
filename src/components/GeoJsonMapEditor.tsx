@@ -29,15 +29,28 @@ const translateCollection = (
   deltaLat: number,
 ): GeoJsonFeatureCollection => ({
   ...source,
-  features: source.features.map((feature) => ({
-    ...feature,
-    geometry: {
-      ...feature.geometry,
-      coordinates: feature.geometry.coordinates.map((ring) =>
-        ring.map(([lon, lat]) => [lon + deltaLon, lat + deltaLat]),
-      ),
-    },
-  })),
+  features: source.features.map((feature) =>
+    feature.geometry.type === "Polygon"
+      ? {
+          ...feature,
+          geometry: {
+            type: "Polygon",
+            coordinates: feature.geometry.coordinates.map((ring) =>
+              ring.map(([lon, lat]) => [lon + deltaLon, lat + deltaLat]),
+            ),
+          },
+        }
+      : {
+          ...feature,
+          geometry: {
+            type: "Point",
+            coordinates: [
+              feature.geometry.coordinates[0] + deltaLon,
+              feature.geometry.coordinates[1] + deltaLat,
+            ],
+          },
+        },
+  ),
 });
 
 const rotateCollection = (
@@ -49,7 +62,9 @@ const rotateCollection = (
   }
 
   const allPoints = source.features.flatMap((feature) =>
-    feature.geometry.coordinates.flatMap((ring) => ring),
+    feature.geometry.type === "Polygon"
+      ? feature.geometry.coordinates.flatMap((ring) => ring)
+      : [[feature.geometry.coordinates[0], feature.geometry.coordinates[1]]],
   );
   if (allPoints.length === 0) {
     return source;
@@ -67,22 +82,40 @@ const rotateCollection = (
 
   return {
     ...source,
-    features: source.features.map((feature) => ({
-      ...feature,
-      geometry: {
-        ...feature.geometry,
-        coordinates: feature.geometry.coordinates.map((ring) =>
-          ring.map(([lon, lat]) => {
-            const dx = lon - centerLon;
-            const dy = lat - centerLat;
-            return [
-              centerLon + dx * cos - dy * sin,
-              centerLat + dx * sin + dy * cos,
-            ];
-          }),
-        ),
-      },
-    })),
+    features: source.features.map((feature) => {
+      if (feature.geometry.type === "Polygon") {
+        return {
+          ...feature,
+          geometry: {
+            type: "Polygon" as const,
+            coordinates: feature.geometry.coordinates.map((ring) =>
+              ring.map(([lon, lat]) => {
+                const dx = lon - centerLon;
+                const dy = lat - centerLat;
+                return [
+                  centerLon + dx * cos - dy * sin,
+                  centerLat + dx * sin + dy * cos,
+                ];
+              }),
+            ),
+          },
+        };
+      }
+      const lon = feature.geometry.coordinates[0];
+      const lat = feature.geometry.coordinates[1];
+      const dx = lon - centerLon;
+      const dy = lat - centerLat;
+      return {
+        ...feature,
+        geometry: {
+          type: "Point" as const,
+          coordinates: [
+            centerLon + dx * cos - dy * sin,
+            centerLat + dx * sin + dy * cos,
+          ],
+        },
+      };
+    }),
   };
 };
 
@@ -91,7 +124,9 @@ const fitToGeoJson = (
   collection: GeoJsonFeatureCollection,
 ) => {
   const positions = collection.features.flatMap((feature) =>
-    feature.geometry.coordinates.flatMap((ring) => ring),
+    feature.geometry.type === "Polygon"
+      ? feature.geometry.coordinates.flatMap((ring) => ring)
+      : [[feature.geometry.coordinates[0], feature.geometry.coordinates[1]]],
   );
   if (positions.length === 0) {
     return;
@@ -238,6 +273,40 @@ export function GeoJsonMapEditor({ geoJson, onChange, onClose }: Props) {
           paint: {
             "circle-radius": 4,
             "circle-color": "#ffffff",
+          },
+        },
+        {
+          id: "gl-draw-point-inactive",
+          type: "circle",
+          filter: [
+            "all",
+            ["==", "$type", "Point"],
+            ["==", "active", "false"],
+            ["!=", "meta", "midpoint"],
+            ["!=", "meta", "vertex"],
+          ],
+          paint: {
+            "circle-radius": 7,
+            "circle-color": "#ef4444",
+            "circle-stroke-color": "#ffffff",
+            "circle-stroke-width": 1.5,
+          },
+        },
+        {
+          id: "gl-draw-point-active",
+          type: "circle",
+          filter: [
+            "all",
+            ["==", "$type", "Point"],
+            ["==", "active", "true"],
+            ["!=", "meta", "midpoint"],
+            ["!=", "meta", "vertex"],
+          ],
+          paint: {
+            "circle-radius": 8,
+            "circle-color": "#f59e0b",
+            "circle-stroke-color": "#ffffff",
+            "circle-stroke-width": 2,
           },
         },
         {
