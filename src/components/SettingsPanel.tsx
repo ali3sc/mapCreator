@@ -121,19 +121,19 @@ export function SettingsPanel({
           </button>
           <button
             type="button"
-            className={activeCornerPick === "bottomRight" ? "active" : ""}
-            onClick={() => onCornerPick("bottomRight")}
-            disabled={!imageLoaded}
-          >
-            Pick bottom-right pixel
-          </button>
-          <button
-            type="button"
             className={activeCornerPick === "bottomLeft" ? "active" : ""}
             onClick={() => onCornerPick("bottomLeft")}
             disabled={!imageLoaded}
           >
             Pick bottom-left pixel
+          </button>
+          <button
+            type="button"
+            className={activeCornerPick === "bottomRight" ? "active" : ""}
+            onClick={() => onCornerPick("bottomRight")}
+            disabled={!imageLoaded}
+          >
+            Pick bottom-right pixel
           </button>
         </div>
       </div>
@@ -280,7 +280,6 @@ export function SettingsPanel({
                 )
               }
             >
-              <option value="auto">Auto (color first)</option>
               <option value="color">Color only</option>
               <option value="edge">Edge only</option>
             </select>
@@ -316,34 +315,6 @@ export function SettingsPanel({
             />
           </label>
           <label>
-            <span>Min text width</span>
-            <input
-              type="number"
-              min={1}
-              value={settings.minBlobWidth}
-              onChange={(event) =>
-                onSettingsChange(
-                  "minBlobWidth",
-                  Math.max(1, Number(event.target.value) || 1),
-                )
-              }
-            />
-          </label>
-          <label>
-            <span>Min text height</span>
-            <input
-              type="number"
-              min={1}
-              value={settings.minBlobHeight}
-              onChange={(event) =>
-                onSettingsChange(
-                  "minBlobHeight",
-                  Math.max(1, Number(event.target.value) || 1),
-                )
-              }
-            />
-          </label>
-          <label>
             <span>Min fill ratio</span>
             <input
               type="number"
@@ -374,6 +345,72 @@ export function SettingsPanel({
               }
             />
           </label>
+          <label>
+            <span>Text dent concavity max</span>
+            <input
+              type="number"
+              min={0}
+              max={0.5}
+              step={0.01}
+              value={settings.textDentConcavityMax}
+              onChange={(event) =>
+                onSettingsChange(
+                  "textDentConcavityMax",
+                  Math.min(Math.max(Number(event.target.value) || 0, 0), 0.5),
+                )
+              }
+            />
+          </label>
+          <label>
+            <span>Text notch close iterations</span>
+            <input
+              type="number"
+              min={0}
+              max={5}
+              step={1}
+              value={settings.textNotchCloseIterations}
+              onChange={(event) =>
+                onSettingsChange(
+                  "textNotchCloseIterations",
+                  Math.min(
+                    Math.max(Math.round(Number(event.target.value) || 0), 0),
+                    5,
+                  ),
+                )
+              }
+            />
+          </label>
+          <label>
+            <span>Text hole fill min area</span>
+            <input
+              type="number"
+              min={0}
+              step={10}
+              value={settings.textHoleFillMinArea}
+              onChange={(event) =>
+                onSettingsChange(
+                  "textHoleFillMinArea",
+                  Math.max(0, Math.round(Number(event.target.value) || 0)),
+                )
+              }
+            />
+          </label>
+          <label>
+            <span>Text hole fill area multiplier</span>
+            <input
+              type="number"
+              min={0}
+              max={10}
+              step={0.1}
+              value={settings.textHoleFillAreaMultiplier}
+              onChange={(event) =>
+                onSettingsChange(
+                  "textHoleFillAreaMultiplier",
+                  Math.min(Math.max(Number(event.target.value) || 0, 0), 10),
+                )
+              }
+            />
+          </label>
         </div>
 
         <div className="button-group">
@@ -387,7 +424,11 @@ export function SettingsPanel({
           <button type="button" onClick={onExport} disabled={!canExport}>
             Export GeoJSON
           </button>
-          <button type="button" onClick={onOpenEditor} disabled={!canOpenEditor}>
+          <button
+            type="button"
+            onClick={onOpenEditor}
+            disabled={!canOpenEditor}
+          >
             Open Map Editor
           </button>
         </div>

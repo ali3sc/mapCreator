@@ -157,8 +157,37 @@ input[type='file'] {
   margin: 0 0 10px;
 }
 
+.stage-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.zoom-controls input[type='range'] {
+  width: 160px;
+}
+
 .stage-wrap {
   margin-top: 8px;
+}
+
+.stage-wrap.stage-scroll {
+  overflow: auto;
+  max-height: 75vh;
+  border-radius: 14px;
+}
+
+.stage-zoom {
+  transform-origin: top left;
+  width: max-content;
 }
 
 .stage {
@@ -192,6 +221,8 @@ input[type='file'] {
   fill: rgba(86, 132, 255, 0.24);
   stroke: rgba(43, 84, 188, 0.95);
   stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
 }
 
 .shape.selected {
@@ -415,5 +446,10 @@ input[type='file'] {
 
   .map-canvas {
     min-height: 420px;
+  }
+
+  .zoom-controls {
+    width: 100%;
+    flex-wrap: wrap;
   }
 }

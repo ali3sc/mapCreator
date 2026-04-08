@@ -1,64 +1,66 @@
 export type Point = {
-  x: number
-  y: number
-}
+  x: number;
+  y: number;
+};
 
 export type Polygon = {
-  id: number
-  points: Point[]
-  area: number
-  enabled: boolean
-}
+  id: number;
+  points: Point[];
+  area: number;
+  enabled: boolean;
+};
 
 export type GeoCorner = {
-  lat: string
-  lon: string
-}
+  lat: string;
+  lon: string;
+};
 
 export type DragState = {
-  polygonId: number
-  pointIndex: number
-} | null
+  polygonId: number;
+  pointIndex: number;
+} | null;
 
-export type CornerKey = 'topLeft' | 'topRight' | 'bottomRight' | 'bottomLeft'
-export type DetectionMode = 'auto' | 'edge' | 'color'
+export type CornerKey = "topLeft" | "topRight" | "bottomRight" | "bottomLeft";
+export type DetectionMode = "color" | "edge";
 
-export type PixelCorners = Record<CornerKey, Point | null>
-export type GeoCorners = Record<CornerKey, GeoCorner>
+export type PixelCorners = Record<CornerKey, Point | null>;
+export type GeoCorners = Record<CornerKey, GeoCorner>;
 
 export type DetectionSettings = {
-  minArea: number
-  cannyLow: number
-  cannyHigh: number
-  detectionMode: DetectionMode
-  minSaturation: number
-  minBackgroundDiff: number
-  minBlobWidth: number
-  minBlobHeight: number
-  minExtent: number
-  maxComplexity: number
-}
+  detectionMode: DetectionMode;
+  minArea: number;
+  cannyLow: number;
+  cannyHigh: number;
+  minSaturation: number;
+  minBackgroundDiff: number;
+  minExtent: number;
+  maxComplexity: number;
+  textDentConcavityMax: number;
+  textNotchCloseIterations: number;
+  textHoleFillMinArea: number;
+  textHoleFillAreaMultiplier: number;
+};
 
 export type NumericGeoCorners = {
-  topLeft: { lat: number; lon: number }
-  topRight: { lat: number; lon: number }
-  bottomRight: { lat: number; lon: number }
-  bottomLeft: { lat: number; lon: number }
-}
+  topLeft: { lat: number; lon: number };
+  topRight: { lat: number; lon: number };
+  bottomRight: { lat: number; lon: number };
+  bottomLeft: { lat: number; lon: number };
+};
 
 export type GeoJsonPolygonGeometry = {
-  type: "Polygon"
-  coordinates: number[][][]
-}
+  type: "Polygon";
+  coordinates: number[][][];
+};
 
 export type GeoJsonFeature = {
-  type: "Feature"
-  id?: string | number
-  properties: Record<string, unknown>
-  geometry: GeoJsonPolygonGeometry
-}
+  type: "Feature";
+  id?: string | number;
+  properties: Record<string, unknown>;
+  geometry: GeoJsonPolygonGeometry;
+};
 
 export type GeoJsonFeatureCollection = {
-  type: "FeatureCollection"
-  features: GeoJsonFeature[]
-}
+  type: "FeatureCollection";
+  features: GeoJsonFeature[];
+};

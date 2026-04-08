@@ -4,7 +4,10 @@ import { GeoJsonMapEditor } from "./GeoJsonMapEditor";
 import { MapStage } from "./MapStage";
 import { PolygonList } from "./PolygonList";
 import { SettingsPanel } from "./SettingsPanel";
-import { detectPolygonsFromImage } from "../detection";
+import {
+  detectPolygonsFromImageByColor,
+  detectPolygonsFromImageByEdge,
+} from "../detection";
 import type {
   CornerKey,
   DetectionSettings,
@@ -20,17 +23,33 @@ import { clamp, isFiniteNumber, isTypingElement, toNumber } from "../utils";
 import "../App.css";
 
 const DEFAULT_SETTINGS: DetectionSettings = {
+  detectionMode: "color",
   minArea: 600,
   cannyLow: 70,
   cannyHigh: 180,
-  detectionMode: "auto",
   minSaturation: 25,
   minBackgroundDiff: 14,
-  minBlobWidth: 40,
-  minBlobHeight: 40,
   minExtent: 0.2,
   maxComplexity: 22,
+  textDentConcavityMax: 0.16,
+  textNotchCloseIterations: 1,
+  textHoleFillMinArea: 60,
+  textHoleFillAreaMultiplier: 2,
 };
+
+const DEFAULT_GEO_CORNERS: GeoCorners = {
+  topLeft: { lat: "", lon: "" },
+  topRight: { lat: "", lon: "" },
+  bottomRight: { lat: "", lon: "" },
+  bottomLeft: { lat: "", lon: "" },
+};
+
+const STORAGE_KEYS = {
+  geoCorners: "mapCreator.geoCorners.v1",
+  detectionSettings: "mapCreator.detectionSettings.v1",
+  rotationInput: "mapCreator.rotationInput.v1",
+  stageZoom: "mapCreator.stageZoom.v1",
+} as const;
 
 const CORNER_ORDER: CornerKey[] = [
   "topLeft",
@@ -38,6 +57,7 @@ const CORNER_ORDER: CornerKey[] = [
   "bottomRight",
   "bottomLeft",
 ];
+const MAX_DETECTION_DIMENSION = 2200;
 
 const solveLinearSystem = (matrix: number[][], vector: number[]) => {
   const size = vector.length;
@@ -107,6 +127,41 @@ const rgbToHex = (r: number, g: number, b: number) =>
     )
     .join("")}`;
 
+const loadPersistedJson = <T,>(key: string, fallback: T): T => {
+  if (typeof window === "undefined") {
+    return fallback;
+  }
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) {
+      return fallback;
+    }
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+};
+
+const loadPersistedNumber = (key: string, fallback: number) => {
+  if (typeof window === "undefined") {
+    return fallback;
+  }
+  const raw = window.localStorage.getItem(key);
+  if (!raw) {
+    return fallback;
+  }
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : fallback;
+};
+
+const loadDetectionSettings = () => {
+  const persisted = loadPersistedJson<Partial<DetectionSettings>>(
+    STORAGE_KEYS.detectionSettings,
+    {},
+  );
+  return { ...DEFAULT_SETTINGS, ...persisted };
+};
+
 export function FloorplanApp() {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
@@ -115,7 +170,12 @@ export function FloorplanApp() {
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [imageName, setImageName] = useState("");
   const [rotationDegrees, setRotationDegrees] = useState(0);
-  const [rotationInput, setRotationInput] = useState(0);
+  const [rotationInput, setRotationInput] = useState(() =>
+    loadPersistedNumber(STORAGE_KEYS.rotationInput, 0),
+  );
+  const [stageZoom, setStageZoom] = useState(() =>
+    clamp(loadPersistedNumber(STORAGE_KEYS.stageZoom, 1), 0.25, 4),
+  );
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
   const [displaySize, setDisplaySize] = useState({ width: 0, height: 0 });
   const [activeCornerPick, setActiveCornerPick] = useState<CornerKey | null>(
@@ -127,13 +187,12 @@ export function FloorplanApp() {
     bottomRight: null,
     bottomLeft: null,
   });
-  const [geoCorners, setGeoCorners] = useState<GeoCorners>({
-    topLeft: { lat: "", lon: "" },
-    topRight: { lat: "", lon: "" },
-    bottomRight: { lat: "", lon: "" },
-    bottomLeft: { lat: "", lon: "" },
-  });
-  const [settings, setSettings] = useState<DetectionSettings>(DEFAULT_SETTINGS);
+  const [geoCorners, setGeoCorners] = useState<GeoCorners>(() =>
+    loadPersistedJson(STORAGE_KEYS.geoCorners, DEFAULT_GEO_CORNERS),
+  );
+  const [settings, setSettings] = useState<DetectionSettings>(
+    loadDetectionSettings,
+  );
   const [polygons, setPolygons] = useState<Polygon[]>([]);
   const [selectedPolygonId, setSelectedPolygonId] = useState<number | null>(
     null,
@@ -161,6 +220,39 @@ export function FloorplanApp() {
       }
     };
   }, [imageUrl]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(
+        STORAGE_KEYS.geoCorners,
+        JSON.stringify(geoCorners),
+      );
+    }
+  }, [geoCorners]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(
+        STORAGE_KEYS.detectionSettings,
+        JSON.stringify(settings),
+      );
+    }
+  }, [settings]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(
+        STORAGE_KEYS.rotationInput,
+        String(rotationInput),
+      );
+    }
+  }, [rotationInput]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(STORAGE_KEYS.stageZoom, String(stageZoom));
+    }
+  }, [stageZoom]);
 
   useEffect(() => {
     const updateDisplaySize = () => {
@@ -329,6 +421,7 @@ export function FloorplanApp() {
     setImageName(file.name);
     setRotationDegrees(0);
     setRotationInput(0);
+    setStageZoom(1);
     setEditorGeoJson(null);
     setPolygons([]);
     setSelectedPolygonId(null);
@@ -405,6 +498,7 @@ export function FloorplanApp() {
       return ((next % 360) + 360) % 360;
     });
     setRotationInput(0);
+    setStageZoom(1);
     setEditorGeoJson(null);
     setPixelCorners({
       topLeft: null,
@@ -425,6 +519,13 @@ export function FloorplanApp() {
       ? Math.min(180, Math.max(-180, value))
       : 0;
     setRotationInput(safeValue);
+  };
+
+  const handleStageZoomChange = (value: number) => {
+    const safeValue = Number.isFinite(value)
+      ? Math.max(0.25, Math.min(4, value))
+      : 1;
+    setStageZoom(safeValue);
   };
 
   const handleImageLoaded = () => {
@@ -463,26 +564,92 @@ export function FloorplanApp() {
       setStatus("Upload an image first.");
       return;
     }
+    if (
+      imageSize.width <= 0 ||
+      imageSize.height <= 0 ||
+      imageRef.current.naturalWidth <= 0 ||
+      imageRef.current.naturalHeight <= 0
+    ) {
+      setStatus("Image is still loading. Wait a moment, then detect again.");
+      return;
+    }
     setIsDetecting(true);
     setStatus("Running polygon detection...");
-    window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(async () => {
       try {
+        const longestSide = Math.max(imageSize.width, imageSize.height);
+        const detectionScale =
+          longestSide > MAX_DETECTION_DIMENSION
+            ? MAX_DETECTION_DIMENSION / longestSide
+            : 1;
+        const detectionSize = {
+          width: Math.max(1, Math.round(imageSize.width * detectionScale)),
+          height: Math.max(1, Math.round(imageSize.height * detectionScale)),
+        };
+        const scalePixelCorner = (point: Point | null) =>
+          point
+            ? {
+                x: point.x * detectionScale,
+                y: point.y * detectionScale,
+              }
+            : null;
+        const detectionCorners: PixelCorners = {
+          topLeft: scalePixelCorner(pixelCorners.topLeft),
+          topRight: scalePixelCorner(pixelCorners.topRight),
+          bottomRight: scalePixelCorner(pixelCorners.bottomRight),
+          bottomLeft: scalePixelCorner(pixelCorners.bottomLeft),
+        };
+        const detectPolygonsFromImage =
+          settings.detectionMode === "edge"
+            ? detectPolygonsFromImageByEdge
+            : detectPolygonsFromImageByColor;
         const result = detectPolygonsFromImage({
           canvas: processCanvasRef.current!,
           image: imageRef.current!,
-          imageSize,
+          imageSize: detectionSize,
           settings,
-          pixelCorners,
+          pixelCorners: detectionCorners,
         });
-        setPolygons(result.polygons);
-        setSelectedPolygonId(result.polygons[0]?.id ?? null);
+        const inverseScale = detectionScale > 0 ? 1 / detectionScale : 1;
+        const scaledPolygons =
+          detectionScale < 1
+            ? result.polygons.map((polygon) => ({
+                ...polygon,
+                points: polygon.points.map((point) => ({
+                  x: clamp(
+                    Math.round(point.x * inverseScale),
+                    0,
+                    imageSize.width - 1,
+                  ),
+                  y: clamp(
+                    Math.round(point.y * inverseScale),
+                    0,
+                    imageSize.height - 1,
+                  ),
+                })),
+                area: polygon.area * inverseScale * inverseScale,
+              }))
+            : result.polygons;
+        setPolygons(scaledPolygons);
+        setSelectedPolygonId(scaledPolygons[0]?.id ?? null);
         setStatus(
-          `Detected ${result.polygons.length} polygon(s) using ${result.strategyLabel}. You can click and drag vertices to edit.`,
+          `Detected ${scaledPolygons.length} polygon(s) using ${result.strategyLabel}.${detectionScale < 1 ? ` Processed at ${Math.round(detectionScale * 100)}% scale for performance.` : ""} You can click and drag vertices to edit.`,
         );
       } catch (error) {
-        console.error(error);
+        let details = "";
+        if (typeof error === "number") {
+          try {
+            const cvError = cv.exceptionFromPtr(error);
+            details = cvError?.msg ? ` (${cvError.msg})` : "";
+          } catch {
+            details = "";
+          }
+        } else if (error instanceof Error && error.message) {
+          details = ` (${error.message})`;
+        }
+        console.error("Polygon detection failed:", error);
         setStatus(
-          "Detection failed. Try adjusting thresholds or using a cleaner image.",
+          `Detection failed. Try adjusting thresholds or using a cleaner image.${details}`,
         );
       } finally {
         setIsDetecting(false);
@@ -787,6 +954,7 @@ export function FloorplanApp() {
           imageUrl={imageUrl}
           imageSize={imageSize}
           displaySize={displaySize}
+          zoom={stageZoom}
           activeCornerPick={activeCornerPick}
           pixelCorners={pixelCorners}
           polygons={polygons}
@@ -798,6 +966,7 @@ export function FloorplanApp() {
           onOverlayClick={handleOverlayClick}
           onSelectPolygon={setSelectedPolygonId}
           onSetDragState={setDragState}
+          onZoomChange={handleStageZoomChange}
           convertPolygonToSvgPoints={convertPolygonToSvgPoints}
         />
         <PolygonList
