@@ -126,6 +126,45 @@ const pointInPolygon = (x: number, y: number, polygon: Point[]) => {
   return inside;
 };
 
+const pointToSegmentDistanceSq = (
+  point: Point,
+  segmentStart: Point,
+  segmentEnd: Point,
+) => {
+  const vx = segmentEnd.x - segmentStart.x;
+  const vy = segmentEnd.y - segmentStart.y;
+  const wx = point.x - segmentStart.x;
+  const wy = point.y - segmentStart.y;
+  const segmentLengthSq = vx * vx + vy * vy;
+  if (segmentLengthSq <= Number.EPSILON) {
+    const dx = point.x - segmentStart.x;
+    const dy = point.y - segmentStart.y;
+    return dx * dx + dy * dy;
+  }
+  const t = Math.max(0, Math.min(1, (wx * vx + wy * vy) / segmentLengthSq));
+  const projX = segmentStart.x + t * vx;
+  const projY = segmentStart.y + t * vy;
+  const dx = point.x - projX;
+  const dy = point.y - projY;
+  return dx * dx + dy * dy;
+};
+
+const pointToPolygonEdgeDistanceSq = (point: Point, polygon: Point[]) => {
+  if (polygon.length < 2) {
+    return Number.POSITIVE_INFINITY;
+  }
+  let minDistanceSq = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < polygon.length; index += 1) {
+    const start = polygon[index];
+    const end = polygon[(index + 1) % polygon.length];
+    const distanceSq = pointToSegmentDistanceSq(point, start, end);
+    if (distanceSq < minDistanceSq) {
+      minDistanceSq = distanceSq;
+    }
+  }
+  return minDistanceSq;
+};
+
 const rgbToHex = (r: number, g: number, b: number) =>
   `#${[r, g, b]
     .map((channel) =>
@@ -752,15 +791,19 @@ export function FloorplanApp() {
         setTextPoints((previous) => {
           const nextId = Math.max(0, ...previous.map((item) => item.id)) + 1;
           nextSelectedId = nextId;
+          const point =
+            polygonId !== null
+              ? outputPoint
+              : candidate.point;
           const nextPoint: TextPoint = {
             id: nextId,
-            point: candidate.point,
+            point,
             title: candidate.value,
             confidence: 100,
             polygonId,
             bbox: {
-              x: clamp(Math.round(candidate.point.x) - 1, 0, widthLimit - 1),
-              y: clamp(Math.round(candidate.point.y) - 1, 0, heightLimit - 1),
+              x: clamp(Math.round(point.x) - 1, 0, widthLimit - 1),
+              y: clamp(Math.round(point.y) - 1, 0, heightLimit - 1),
               width: 3,
               height: 3,
             },
@@ -1028,20 +1071,46 @@ export function FloorplanApp() {
             styleMap[index + 1] = { fill: candidate.fill, stroke: candidate.stroke };
           });
           const autoTextPoints: TextPoint[] = [];
-          nextPolygons.forEach((polygon, index) => {
-            const candidate = findBestSvgTextCandidate(polygon.points, textPool);
-            if (!candidate) {
+          textPool.forEach((textNode, index) => {
+            const containingPolygons = nextPolygons.filter((polygon) =>
+              pointInPolygon(textNode.point.x, textNode.point.y, polygon.points),
+            );
+            const nearBoundaryPolygons =
+              containingPolygons.length <= 1
+                ? nextPolygons.filter((polygon) => {
+                    const tolerance = Math.max(
+                      3,
+                      Math.round(Math.sqrt(Math.max(1, polygon.area)) * 0.06),
+                    );
+                    const distanceSq = pointToPolygonEdgeDistanceSq(
+                      textNode.point,
+                      polygon.points,
+                    );
+                    return distanceSq <= tolerance * tolerance;
+                  })
+                : [];
+            const candidatePolygons = [...containingPolygons];
+            nearBoundaryPolygons.forEach((polygon) => {
+              if (!candidatePolygons.some((item) => item.id === polygon.id)) {
+                candidatePolygons.push(polygon);
+              }
+            });
+            if (candidatePolygons.length === 0) {
               return;
             }
+            const smallestPolygon = candidatePolygons.reduce((smallest, current) =>
+              current.area < smallest.area ? current : smallest,
+            );
+            const polygonCenter = getPolygonCenter(smallestPolygon);
             autoTextPoints.push({
               id: index + 1,
-              point: candidate.point,
-              title: candidate.value,
+              point: polygonCenter,
+              title: textNode.value,
               confidence: 100,
-              polygonId: polygon.id,
+              polygonId: smallestPolygon.id,
               bbox: {
-                x: clamp(Math.round(candidate.point.x) - 1, 0, widthLimit - 1),
-                y: clamp(Math.round(candidate.point.y) - 1, 0, heightLimit - 1),
+                x: clamp(Math.round(polygonCenter.x) - 1, 0, widthLimit - 1),
+                y: clamp(Math.round(polygonCenter.y) - 1, 0, heightLimit - 1),
                 width: 3,
                 height: 3,
               },
