@@ -30,14 +30,11 @@ type Props = {
   onDetect: () => void;
   onExport: () => void;
   onOpenEditor: () => void;
+  onGeoReferenceFloorPlan: () => void;
 };
 
 export function SettingsPanel({
   imageLoaded,
-  rotationDegrees,
-  rotationInput,
-  activeCornerPick,
-  geoCorners,
   settings,
   isDetecting,
   canExport,
@@ -45,14 +42,11 @@ export function SettingsPanel({
   cvReady,
   status,
   onImageUpload,
-  onRotationInputChange,
-  onApplyRotation,
-  onCornerPick,
-  onGeoChange,
   onSettingsChange,
   onDetect,
   onExport,
   onOpenEditor,
+  onGeoReferenceFloorPlan,
 }: Props) {
   return (
     <section className="panel settings-panel">
@@ -67,161 +61,16 @@ export function SettingsPanel({
           <span>Floorplan image</span>
           <input type="file" accept="image/*,.svg" onChange={onImageUpload} />
         </label>
-        <label className="input-group">
-          <span>Rotate image (degrees)</span>
-          <input
-            type="range"
-            min={-180}
-            max={180}
-            step={0.5}
-            value={rotationInput}
-            onChange={(event) =>
-              onRotationInputChange(Number(event.target.value))
-            }
-            disabled={!imageLoaded}
-          />
-        </label>
-        <div className="button-group">
-          <input
-            type="number"
-            min={-180}
-            max={180}
-            step={0.5}
-            value={rotationInput}
-            onChange={(event) =>
-              onRotationInputChange(Number(event.target.value))
-            }
-            disabled={!imageLoaded}
-          />
-          <button
-            type="button"
-            onClick={onApplyRotation}
-            disabled={!imageLoaded}
-          >
-            Apply Rotation
-          </button>
-        </div>
-        <p className="muted">Current orientation: {rotationDegrees}°</p>
-        <div className="button-group">
-          <button
-            type="button"
-            className={activeCornerPick === "topLeft" ? "active" : ""}
-            onClick={() => onCornerPick("topLeft")}
-            disabled={!imageLoaded}
-          >
-            Pick top-left pixel
-          </button>
-          <button
-            type="button"
-            className={activeCornerPick === "topRight" ? "active" : ""}
-            onClick={() => onCornerPick("topRight")}
-            disabled={!imageLoaded}
-          >
-            Pick top-right pixel
-          </button>
-          <button
-            type="button"
-            className={activeCornerPick === "bottomLeft" ? "active" : ""}
-            onClick={() => onCornerPick("bottomLeft")}
-            disabled={!imageLoaded}
-          >
-            Pick bottom-left pixel
-          </button>
-          <button
-            type="button"
-            className={activeCornerPick === "bottomRight" ? "active" : ""}
-            onClick={() => onCornerPick("bottomRight")}
-            disabled={!imageLoaded}
-          >
-            Pick bottom-right pixel
-          </button>
-        </div>
       </div>
 
-      <div className="panel-block">
-        <h2>Geo corners</h2>
-        <div className="fields-grid">
-          <label>
-            <span>Top-left lat</span>
-            <input
-              type="number"
-              value={geoCorners.topLeft.lat}
-              onChange={(event) =>
-                onGeoChange("topLeft", "lat", event.target.value)
-              }
-            />
-          </label>
-          <label>
-            <span>Top-left lon</span>
-            <input
-              type="number"
-              value={geoCorners.topLeft.lon}
-              onChange={(event) =>
-                onGeoChange("topLeft", "lon", event.target.value)
-              }
-            />
-          </label>
-          <label>
-            <span>Top-right lat</span>
-            <input
-              type="number"
-              value={geoCorners.topRight.lat}
-              onChange={(event) =>
-                onGeoChange("topRight", "lat", event.target.value)
-              }
-            />
-          </label>
-          <label>
-            <span>Top-right lon</span>
-            <input
-              type="number"
-              value={geoCorners.topRight.lon}
-              onChange={(event) =>
-                onGeoChange("topRight", "lon", event.target.value)
-              }
-            />
-          </label>
-          <label>
-            <span>Bottom-left lat</span>
-            <input
-              type="number"
-              value={geoCorners.bottomLeft.lat}
-              onChange={(event) =>
-                onGeoChange("bottomLeft", "lat", event.target.value)
-              }
-            />
-          </label>
-          <label>
-            <span>Bottom-left lon</span>
-            <input
-              type="number"
-              value={geoCorners.bottomLeft.lon}
-              onChange={(event) =>
-                onGeoChange("bottomLeft", "lon", event.target.value)
-              }
-            />
-          </label>
-          <label>
-            <span>Bottom-right lat</span>
-            <input
-              type="number"
-              value={geoCorners.bottomRight.lat}
-              onChange={(event) =>
-                onGeoChange("bottomRight", "lat", event.target.value)
-              }
-            />
-          </label>
-          <label>
-            <span>Bottom-right lon</span>
-            <input
-              type="number"
-              value={geoCorners.bottomRight.lon}
-              onChange={(event) =>
-                onGeoChange("bottomRight", "lon", event.target.value)
-              }
-            />
-          </label>
-        </div>
+      <div className="button-group">
+        <button
+          type="button"
+          onClick={onGeoReferenceFloorPlan}
+          disabled={!imageLoaded}
+        >
+          Geo-reference floorplan
+        </button>
       </div>
 
       <div className="panel-block">

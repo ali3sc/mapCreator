@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import cv from "@techstark/opencv-js";
 import { GeoJsonMapEditor } from "./GeoJsonMapEditor";
+import { GeoReferenceFloorPlan } from "./GeoReferenceFloorPlan";
 import { MapStage } from "./MapStage";
 import { PolygonList } from "./PolygonList";
 import { SettingsPanel } from "./SettingsPanel";
@@ -292,7 +293,9 @@ const loadPixelCorners = (): PixelCorners => {
   return {
     topLeft: isPointLike(persisted.topLeft) ? persisted.topLeft : null,
     topRight: isPointLike(persisted.topRight) ? persisted.topRight : null,
-    bottomRight: isPointLike(persisted.bottomRight) ? persisted.bottomRight : null,
+    bottomRight: isPointLike(persisted.bottomRight)
+      ? persisted.bottomRight
+      : null,
     bottomLeft: isPointLike(persisted.bottomLeft) ? persisted.bottomLeft : null,
   };
 };
@@ -323,7 +326,8 @@ export function FloorplanApp() {
   const [activeCornerPick, setActiveCornerPick] = useState<CornerKey | null>(
     null,
   );
-  const [pixelCorners, setPixelCorners] = useState<PixelCorners>(loadPixelCorners);
+  const [pixelCorners, setPixelCorners] =
+    useState<PixelCorners>(loadPixelCorners);
   const [geoCorners, setGeoCorners] = useState<GeoCorners>(() =>
     loadPersistedJson(STORAGE_KEYS.geoCorners, DEFAULT_GEO_CORNERS),
   );
@@ -352,6 +356,8 @@ export function FloorplanApp() {
   const [status, setStatus] = useState("Upload an image or SVG to start.");
   const [editorGeoJson, setEditorGeoJson] =
     useState<GeoJsonFeatureCollection | null>(null);
+  const [isGeoReferenceFloorPlanOpen, setIsGeoReferenceFloorPlanOpen] =
+    useState(false);
 
   const cvModule = cv as typeof cv & { onRuntimeInitialized?: () => void };
 
@@ -608,7 +614,9 @@ export function FloorplanApp() {
       })
       .join(" ");
 
-  const handleImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageUpload = async (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
     const file = event.target.files?.[0];
     if (!file) {
       return;
@@ -860,17 +868,17 @@ export function FloorplanApp() {
       setStatus(`Detecting text in ${sourceLabel}...`);
       try {
         const widthLimit = Math.max(1, imageSize.width || svgDetection.width);
-        const heightLimit = Math.max(1, imageSize.height || svgDetection.height);
+        const heightLimit = Math.max(
+          1,
+          imageSize.height || svgDetection.height,
+        );
         const selectionPolygon = getSelectionPolygonPoints();
         const textPool = selectionPolygon
           ? svgDetection.textNodes.filter((node) =>
               pointInPolygon(node.point.x, node.point.y, selectionPolygon),
             )
           : svgDetection.textNodes;
-        const candidate = findBestSvgTextCandidate(
-          regionPoints,
-          textPool,
-        );
+        const candidate = findBestSvgTextCandidate(regionPoints, textPool);
         if (!candidate?.value) {
           setStatus(`No readable text found in ${sourceLabel}.`);
           return;
@@ -879,10 +887,7 @@ export function FloorplanApp() {
         setTextPoints((previous) => {
           const nextId = Math.max(0, ...previous.map((item) => item.id)) + 1;
           nextSelectedId = nextId;
-          const point =
-            polygonId !== null
-              ? outputPoint
-              : candidate.point;
+          const point = polygonId !== null ? outputPoint : candidate.point;
           const nextPoint: TextPoint = {
             id: nextId,
             point,
@@ -900,7 +905,9 @@ export function FloorplanApp() {
           if (polygonId === null) {
             return [...previous, nextPoint];
           }
-          const filtered = previous.filter((item) => item.polygonId !== polygonId);
+          const filtered = previous.filter(
+            (item) => item.polygonId !== polygonId,
+          );
           return [...filtered, nextPoint];
         });
         setSelectedTextPointId(nextSelectedId || null);
@@ -957,7 +964,10 @@ export function FloorplanApp() {
           : regionPoints;
       const scaledOutputPoint =
         detectionScale < 1
-          ? { x: outputPoint.x * detectionScale, y: outputPoint.y * detectionScale }
+          ? {
+              x: outputPoint.x * detectionScale,
+              y: outputPoint.y * detectionScale,
+            }
           : outputPoint;
 
       const detected = await detectTextPointInRegionFromImage({
@@ -1001,8 +1011,14 @@ export function FloorplanApp() {
                   0,
                   imageSize.height - 1,
                 ),
-                width: Math.max(1, Math.round(detected.bbox.width * inverseScale)),
-                height: Math.max(1, Math.round(detected.bbox.height * inverseScale)),
+                width: Math.max(
+                  1,
+                  Math.round(detected.bbox.width * inverseScale),
+                ),
+                height: Math.max(
+                  1,
+                  Math.round(detected.bbox.height * inverseScale),
+                ),
               },
             }
           : detected;
@@ -1015,7 +1031,9 @@ export function FloorplanApp() {
         if (polygonId === null) {
           return [...previous, nextPoint];
         }
-        const filtered = previous.filter((item) => item.polygonId !== polygonId);
+        const filtered = previous.filter(
+          (item) => item.polygonId !== polygonId,
+        );
         return [...filtered, nextPoint];
       });
       setSelectedTextPointId(nextSelectedId || null);
@@ -1114,14 +1132,18 @@ export function FloorplanApp() {
       window.requestAnimationFrame(() => {
         try {
           const widthLimit = Math.max(1, imageSize.width || svgDetection.width);
-          const heightLimit = Math.max(1, imageSize.height || svgDetection.height);
+          const heightLimit = Math.max(
+            1,
+            imageSize.height || svgDetection.height,
+          );
           const selectionPolygon = getSelectionPolygonPoints();
           const normalized = svgDetection.polygons
             .map((candidate) => ({
               points: candidate.points,
               area: Math.abs(
                 candidate.points.reduce((sum, point, index) => {
-                  const next = candidate.points[(index + 1) % candidate.points.length];
+                  const next =
+                    candidate.points[(index + 1) % candidate.points.length];
                   return sum + point.x * next.y - next.x * point.y;
                 }, 0) / 2,
               ),
@@ -1149,21 +1171,32 @@ export function FloorplanApp() {
                 pointInPolygon(node.point.x, node.point.y, selectionPolygon),
               )
             : svgDetection.textNodes;
-          const nextPolygons: Polygon[] = normalized.map((candidate, index) => ({
-            id: index + 1,
-            points: candidate.points,
-            area: candidate.area,
-            enabled: true,
-          }));
-          const styleMap: Record<number, { fill: string | null; stroke: string | null }> =
-            {};
+          const nextPolygons: Polygon[] = normalized.map(
+            (candidate, index) => ({
+              id: index + 1,
+              points: candidate.points,
+              area: candidate.area,
+              enabled: true,
+            }),
+          );
+          const styleMap: Record<
+            number,
+            { fill: string | null; stroke: string | null }
+          > = {};
           normalized.forEach((candidate, index) => {
-            styleMap[index + 1] = { fill: candidate.fill, stroke: candidate.stroke };
+            styleMap[index + 1] = {
+              fill: candidate.fill,
+              stroke: candidate.stroke,
+            };
           });
           const autoTextPoints: TextPoint[] = [];
           textPool.forEach((textNode, index) => {
             const containingPolygons = nextPolygons.filter((polygon) =>
-              pointInPolygon(textNode.point.x, textNode.point.y, polygon.points),
+              pointInPolygon(
+                textNode.point.x,
+                textNode.point.y,
+                polygon.points,
+              ),
             );
             const nearBoundaryPolygons =
               containingPolygons.length <= 1
@@ -1188,8 +1221,9 @@ export function FloorplanApp() {
             if (candidatePolygons.length === 0) {
               return;
             }
-            const smallestPolygon = candidatePolygons.reduce((smallest, current) =>
-              current.area < smallest.area ? current : smallest,
+            const smallestPolygon = candidatePolygons.reduce(
+              (smallest, current) =>
+                current.area < smallest.area ? current : smallest,
             );
             const polygonCenter = getPolygonCenter(smallestPolygon);
             autoTextPoints.push({
@@ -1221,7 +1255,9 @@ export function FloorplanApp() {
           );
         } catch (error) {
           const details =
-            error instanceof Error && error.message ? ` (${error.message})` : "";
+            error instanceof Error && error.message
+              ? ` (${error.message})`
+              : "";
           console.error("SVG polygon detection failed:", error);
           setStatus(`SVG detection failed.${details}`);
         } finally {
@@ -1685,7 +1721,9 @@ export function FloorplanApp() {
       return;
     }
 
-    const mergedPoints = computeConvexHull(selected.flatMap((polygon) => polygon.points));
+    const mergedPoints = computeConvexHull(
+      selected.flatMap((polygon) => polygon.points),
+    );
     if (mergedPoints.length < 3) {
       setStatus("Could not merge polygons into a valid shape.");
       return;
@@ -1698,7 +1736,9 @@ export function FloorplanApp() {
     }
 
     const mergedId = Math.max(0, ...polygons.map((polygon) => polygon.id)) + 1;
-    const remaining = polygons.filter((polygon) => !selectedSet.has(polygon.id));
+    const remaining = polygons.filter(
+      (polygon) => !selectedSet.has(polygon.id),
+    );
     const mergedPolygon: Polygon = {
       id: mergedId,
       points: mergedPoints,
@@ -1707,7 +1747,10 @@ export function FloorplanApp() {
     };
     setPolygons([...remaining, mergedPolygon]);
     setSvgPolygonStyles((previous) => {
-      const next: Record<number, { fill: string | null; stroke: string | null }> = {};
+      const next: Record<
+        number,
+        { fill: string | null; stroke: string | null }
+      > = {};
       Object.entries(previous).forEach(([key, value]) => {
         const id = Number(key);
         if (!selectedSet.has(id)) {
@@ -1727,9 +1770,53 @@ export function FloorplanApp() {
     setSelectedPolygonId(mergedId);
     setSelectedPolygonIds([mergedId]);
     setSelectedTextPointId(null);
-    setStatus(
-      `Merged ${selected.length} polygons into polygon #${mergedId}.`,
-    );
+    setStatus(`Merged ${selected.length} polygons into polygon #${mergedId}.`);
+  };
+
+  const openGeoReferenceFloorPlan = () => {
+    setIsGeoReferenceFloorPlanOpen(true);
+    setStatus("Geo-reference floorplan.");
+  };
+
+  const handleCornersPicked = (picked: {
+    geoCorners: {
+      topLeft: { lat: number; lon: number };
+      topRight: { lat: number; lon: number };
+      bottomRight: { lat: number; lon: number };
+      bottomLeft: { lat: number; lon: number };
+    };
+    pixelCorners: {
+      topLeft: Point;
+      topRight: Point;
+      bottomRight: Point;
+      bottomLeft: Point;
+    };
+  }) => {
+    setGeoCorners({
+      topLeft: {
+        lat: String(picked.geoCorners.topLeft.lat),
+        lon: String(picked.geoCorners.topLeft.lon),
+      },
+      topRight: {
+        lat: String(picked.geoCorners.topRight.lat),
+        lon: String(picked.geoCorners.topRight.lon),
+      },
+      bottomRight: {
+        lat: String(picked.geoCorners.bottomRight.lat),
+        lon: String(picked.geoCorners.bottomRight.lon),
+      },
+      bottomLeft: {
+        lat: String(picked.geoCorners.bottomLeft.lat),
+        lon: String(picked.geoCorners.bottomLeft.lon),
+      },
+    });
+    setPixelCorners({
+      topLeft: picked.pixelCorners.topLeft,
+      topRight: picked.pixelCorners.topRight,
+      bottomRight: picked.pixelCorners.bottomRight,
+      bottomLeft: picked.pixelCorners.bottomLeft,
+    });
+    setStatus("Geo-reference and pixel corners applied from map.");
   };
 
   return (
@@ -1757,6 +1844,7 @@ export function FloorplanApp() {
         onDetect={detectPolygons}
         onExport={exportGeoJson}
         onOpenEditor={openMapEditor}
+        onGeoReferenceFloorPlan={openGeoReferenceFloorPlan}
       />
       <section className="workspace">
         <MapStage
@@ -1807,6 +1895,18 @@ export function FloorplanApp() {
               geoJson={editorGeoJson}
               onChange={setEditorGeoJson}
               onClose={() => setEditorGeoJson(null)}
+            />
+          </div>
+        </div>
+      ) : null}
+      {isGeoReferenceFloorPlanOpen ? (
+        <div className="editor-overlay">
+          <div className="editor-modal">
+            <GeoReferenceFloorPlan
+              key={imageUrl ?? "no-image"}
+              imageUrl={imageUrl}
+              onClose={() => setIsGeoReferenceFloorPlanOpen(false)}
+              onCornersPicked={handleCornersPicked}
             />
           </div>
         </div>
