@@ -54,6 +54,7 @@ const DEFAULT_GEO_CORNERS: GeoCorners = {
 
 const STORAGE_KEYS = {
   geoCorners: "mapCreator.geoCorners.v1",
+  pixelCorners: "mapCreator.pixelCorners.v1",
   detectionSettings: "mapCreator.detectionSettings.v1",
   rotationInput: "mapCreator.rotationInput.v1",
   stageZoom: "mapCreator.stageZoom.v1",
@@ -66,6 +67,12 @@ const CORNER_ORDER: CornerKey[] = [
   "bottomLeft",
 ];
 const MAX_DETECTION_DIMENSION = 2200;
+const DEFAULT_PIXEL_CORNERS: PixelCorners = {
+  topLeft: null,
+  topRight: null,
+  bottomRight: null,
+  bottomLeft: null,
+};
 
 const solveLinearSystem = (matrix: number[][], vector: number[]) => {
   const size = vector.length;
@@ -165,6 +172,61 @@ const pointToPolygonEdgeDistanceSq = (point: Point, polygon: Point[]) => {
   return minDistanceSq;
 };
 
+const computePolygonArea = (points: Point[]) => {
+  if (points.length < 3) {
+    return 0;
+  }
+  let sum = 0;
+  for (let index = 0; index < points.length; index += 1) {
+    const current = points[index];
+    const next = points[(index + 1) % points.length];
+    sum += current.x * next.y - next.x * current.y;
+  }
+  return Math.abs(sum) / 2;
+};
+
+const computeConvexHull = (points: Point[]) => {
+  const unique = new Map<string, Point>();
+  points.forEach((point) => {
+    const key = `${Math.round(point.x * 1000)}:${Math.round(point.y * 1000)}`;
+    if (!unique.has(key)) {
+      unique.set(key, point);
+    }
+  });
+  const sorted = [...unique.values()].sort((left, right) =>
+    left.x === right.x ? left.y - right.y : left.x - right.x,
+  );
+  if (sorted.length <= 3) {
+    return sorted;
+  }
+  const cross = (origin: Point, a: Point, b: Point) =>
+    (a.x - origin.x) * (b.y - origin.y) - (a.y - origin.y) * (b.x - origin.x);
+  const lower: Point[] = [];
+  for (const point of sorted) {
+    while (
+      lower.length >= 2 &&
+      cross(lower[lower.length - 2], lower[lower.length - 1], point) <= 0
+    ) {
+      lower.pop();
+    }
+    lower.push(point);
+  }
+  const upper: Point[] = [];
+  for (let index = sorted.length - 1; index >= 0; index -= 1) {
+    const point = sorted[index];
+    while (
+      upper.length >= 2 &&
+      cross(upper[upper.length - 2], upper[upper.length - 1], point) <= 0
+    ) {
+      upper.pop();
+    }
+    upper.push(point);
+  }
+  lower.pop();
+  upper.pop();
+  return [...lower, ...upper];
+};
+
 const rgbToHex = (r: number, g: number, b: number) =>
   `#${[r, g, b]
     .map((channel) =>
@@ -209,6 +271,32 @@ const loadDetectionSettings = () => {
   return { ...DEFAULT_SETTINGS, ...persisted };
 };
 
+const isPointLike = (value: unknown): value is Point => {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const candidate = value as { x?: unknown; y?: unknown };
+  return (
+    typeof candidate.x === "number" &&
+    Number.isFinite(candidate.x) &&
+    typeof candidate.y === "number" &&
+    Number.isFinite(candidate.y)
+  );
+};
+
+const loadPixelCorners = (): PixelCorners => {
+  const persisted = loadPersistedJson<Record<CornerKey, unknown>>(
+    STORAGE_KEYS.pixelCorners,
+    DEFAULT_PIXEL_CORNERS,
+  );
+  return {
+    topLeft: isPointLike(persisted.topLeft) ? persisted.topLeft : null,
+    topRight: isPointLike(persisted.topRight) ? persisted.topRight : null,
+    bottomRight: isPointLike(persisted.bottomRight) ? persisted.bottomRight : null,
+    bottomLeft: isPointLike(persisted.bottomLeft) ? persisted.bottomLeft : null,
+  };
+};
+
 export function FloorplanApp() {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
@@ -235,12 +323,7 @@ export function FloorplanApp() {
   const [activeCornerPick, setActiveCornerPick] = useState<CornerKey | null>(
     null,
   );
-  const [pixelCorners, setPixelCorners] = useState<PixelCorners>({
-    topLeft: null,
-    topRight: null,
-    bottomRight: null,
-    bottomLeft: null,
-  });
+  const [pixelCorners, setPixelCorners] = useState<PixelCorners>(loadPixelCorners);
   const [geoCorners, setGeoCorners] = useState<GeoCorners>(() =>
     loadPersistedJson(STORAGE_KEYS.geoCorners, DEFAULT_GEO_CORNERS),
   );
@@ -252,6 +335,7 @@ export function FloorplanApp() {
   const [selectedPolygonId, setSelectedPolygonId] = useState<number | null>(
     null,
   );
+  const [selectedPolygonIds, setSelectedPolygonIds] = useState<number[]>([]);
   const [selectedTextPointId, setSelectedTextPointId] = useState<number | null>(
     null,
   );
@@ -295,6 +379,15 @@ export function FloorplanApp() {
       );
     }
   }, [geoCorners]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(
+        STORAGE_KEYS.pixelCorners,
+        JSON.stringify(pixelCorners),
+      );
+    }
+  }, [pixelCorners]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -383,6 +476,7 @@ export function FloorplanApp() {
       }
       if (event.key === "Escape") {
         setSelectedPolygonId(null);
+        setSelectedPolygonIds([]);
         setSelectedTextPointId(null);
         setDrawRectMode(false);
         setDrawRectStart(null);
@@ -396,6 +490,7 @@ export function FloorplanApp() {
         setDrawRectStart(null);
         setDrawRectDraft(null);
         setSelectedPolygonId(null);
+        setSelectedPolygonIds([]);
         setSelectedTextPointId(null);
         setStatus(
           enable
@@ -432,6 +527,7 @@ export function FloorplanApp() {
           );
         }
         setSelectedPolygonId(null);
+        setSelectedPolygonIds([]);
         setSelectedTextPointId(null);
       }
     };
@@ -559,16 +655,12 @@ export function FloorplanApp() {
     setPolygons([]);
     setTextPoints([]);
     setSelectedPolygonId(null);
+    setSelectedPolygonIds([]);
     setSelectedTextPointId(null);
     setDrawRectMode(false);
     setDrawRectStart(null);
     setDrawRectDraft(null);
-    setPixelCorners({
-      topLeft: null,
-      topRight: null,
-      bottomRight: null,
-      bottomLeft: null,
-    });
+    setPixelCorners(DEFAULT_PIXEL_CORNERS);
     setStatus(
       isSvg
         ? parsedSvg && parsedSvg.warnings.length > 0
@@ -647,15 +739,11 @@ export function FloorplanApp() {
     setRotationInput(0);
     setStageZoom(1);
     setEditorGeoJson(null);
-    setPixelCorners({
-      topLeft: null,
-      topRight: null,
-      bottomRight: null,
-      bottomLeft: null,
-    });
+    setPixelCorners(DEFAULT_PIXEL_CORNERS);
     setPolygons([]);
     setTextPoints([]);
     setSelectedPolygonId(null);
+    setSelectedPolygonIds([]);
     setSelectedTextPointId(null);
     setDrawRectMode(false);
     setDrawRectStart(null);
@@ -817,6 +905,7 @@ export function FloorplanApp() {
         });
         setSelectedTextPointId(nextSelectedId || null);
         setSelectedPolygonId(null);
+        setSelectedPolygonIds([]);
         setStatus(`Detected text "${candidate.value}" in ${sourceLabel}.`);
       } catch (error) {
         console.error("SVG region text detection failed:", error);
@@ -931,6 +1020,7 @@ export function FloorplanApp() {
       });
       setSelectedTextPointId(nextSelectedId || null);
       setSelectedPolygonId(null);
+      setSelectedPolygonIds([]);
       setStatus(`Detected text "${scaledTextPoint.title}" in ${sourceLabel}.`);
     } catch (error) {
       console.error("Region text detection failed:", error);
@@ -1121,6 +1211,7 @@ export function FloorplanApp() {
           setSvgPolygonStyles(styleMap);
           setTextPoints(autoTextPoints);
           setSelectedPolygonId(nextPolygons[0]?.id ?? null);
+          setSelectedPolygonIds(nextPolygons[0] ? [nextPolygons[0].id] : []);
           setSelectedTextPointId(null);
           setDrawRectMode(false);
           setDrawRectStart(null);
@@ -1218,6 +1309,7 @@ export function FloorplanApp() {
         setSvgPolygonStyles({});
         setTextPoints([]);
         setSelectedPolygonId(scaledPolygons[0]?.id ?? null);
+        setSelectedPolygonIds(scaledPolygons[0] ? [scaledPolygons[0].id] : []);
         setSelectedTextPointId(null);
         setDrawRectMode(false);
         setDrawRectStart(null);
@@ -1560,6 +1652,86 @@ export function FloorplanApp() {
     );
   };
 
+  const handlePolygonSelection = (polygonId: number, additive: boolean) => {
+    if (!additive) {
+      setSelectedPolygonId(polygonId);
+      setSelectedPolygonIds([polygonId]);
+      setSelectedTextPointId(null);
+      return;
+    }
+    setSelectedTextPointId(null);
+    setSelectedPolygonIds((previous) => {
+      const exists = previous.includes(polygonId);
+      if (exists) {
+        const next = previous.filter((id) => id !== polygonId);
+        setSelectedPolygonId(next[0] ?? null);
+        return next;
+      }
+      const next = [...previous, polygonId];
+      setSelectedPolygonId(polygonId);
+      return next;
+    });
+  };
+
+  const mergeSelectedPolygons = () => {
+    if (selectedPolygonIds.length < 2) {
+      setStatus("Select at least two polygons to merge.");
+      return;
+    }
+    const selectedSet = new Set(selectedPolygonIds);
+    const selected = polygons.filter((polygon) => selectedSet.has(polygon.id));
+    if (selected.length < 2) {
+      setStatus("Selected polygons are no longer available.");
+      return;
+    }
+
+    const mergedPoints = computeConvexHull(selected.flatMap((polygon) => polygon.points));
+    if (mergedPoints.length < 3) {
+      setStatus("Could not merge polygons into a valid shape.");
+      return;
+    }
+
+    const mergedArea = computePolygonArea(mergedPoints);
+    if (mergedArea <= 1) {
+      setStatus("Merged polygon area is too small.");
+      return;
+    }
+
+    const mergedId = Math.max(0, ...polygons.map((polygon) => polygon.id)) + 1;
+    const remaining = polygons.filter((polygon) => !selectedSet.has(polygon.id));
+    const mergedPolygon: Polygon = {
+      id: mergedId,
+      points: mergedPoints,
+      area: mergedArea,
+      enabled: true,
+    };
+    setPolygons([...remaining, mergedPolygon]);
+    setSvgPolygonStyles((previous) => {
+      const next: Record<number, { fill: string | null; stroke: string | null }> = {};
+      Object.entries(previous).forEach(([key, value]) => {
+        const id = Number(key);
+        if (!selectedSet.has(id)) {
+          next[id] = value;
+        }
+      });
+      next[mergedId] = { fill: null, stroke: null };
+      return next;
+    });
+    setTextPoints((previous) =>
+      previous.map((textPoint) =>
+        textPoint.polygonId !== null && selectedSet.has(textPoint.polygonId)
+          ? { ...textPoint, polygonId: mergedId }
+          : textPoint,
+      ),
+    );
+    setSelectedPolygonId(mergedId);
+    setSelectedPolygonIds([mergedId]);
+    setSelectedTextPointId(null);
+    setStatus(
+      `Merged ${selected.length} polygons into polygon #${mergedId}.`,
+    );
+  };
+
   return (
     <main className="app">
       <SettingsPanel
@@ -1597,6 +1769,7 @@ export function FloorplanApp() {
           polygons={polygons}
           textPoints={textPoints}
           selectedPolygonId={selectedPolygonId}
+          selectedPolygonIds={selectedPolygonIds}
           selectedTextPointId={selectedTextPointId}
           stageRef={stageRef}
           imageRef={imageRef}
@@ -1606,13 +1779,11 @@ export function FloorplanApp() {
           onOverlayMouseDown={handleOverlayMouseDown}
           onOverlayMouseMove={handleOverlayMouseMove}
           onOverlayMouseUp={handleOverlayMouseUp}
-          onSelectPolygon={(polygonId) => {
-            setSelectedPolygonId(polygonId);
-            setSelectedTextPointId(null);
-          }}
+          onSelectPolygon={handlePolygonSelection}
           onSelectTextPoint={(textPointId) => {
             setSelectedTextPointId(textPointId);
             setSelectedPolygonId(null);
+            setSelectedPolygonIds([]);
           }}
           onSetDragState={setDragState}
           onZoomChange={handleStageZoomChange}
@@ -1623,11 +1794,10 @@ export function FloorplanApp() {
         <PolygonList
           polygons={polygons}
           selectedPolygonId={selectedPolygonId}
+          selectedPolygonIds={selectedPolygonIds}
           onToggle={togglePolygon}
-          onSelect={(polygonId) => {
-            setSelectedPolygonId(polygonId);
-            setSelectedTextPointId(null);
-          }}
+          onSelect={handlePolygonSelection}
+          onMergeSelected={mergeSelectedPolygons}
         />
       </section>
       {editorGeoJson ? (

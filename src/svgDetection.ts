@@ -271,9 +271,7 @@ const parsePathData = (
         ? { x: current.x + x, y: current.y + y }
         : { x, y };
       if (lower === "m") {
-        if (currentPath.length >= 3) {
-          paths.push([...currentPath]);
-        }
+        // Open previous subpath is intentionally ignored unless it closes.
         currentPath = [nextPoint];
         subPathStart = { ...nextPoint };
         command = isRelative ? "l" : "L";
@@ -310,8 +308,17 @@ const parsePathData = (
     }
   }
 
-  if (currentPath.length >= 3) {
-    paths.push([...currentPath]);
+  // Accept only closed/looped paths to avoid turning stroke hatch lines
+  // into filled polygons.
+  if (currentPath.length >= 4) {
+    const first = currentPath[0];
+    const last = currentPath[currentPath.length - 1];
+    const dx = first.x - last.x;
+    const dy = first.y - last.y;
+    const closesLoop = dx * dx + dy * dy <= 1;
+    if (closesLoop) {
+      paths.push([...currentPath.slice(0, -1)]);
+    }
   }
   return paths;
 };
@@ -496,6 +503,10 @@ export const parseSvgDetectionFromString = (svgMarkup: string): SvgDetectionResu
       }
     } else if (lowerTag === "path") {
       const rawPath = element.getAttribute("d") ?? "";
+      const fillRaw = element.getAttribute("fill") ?? style.get("fill") ?? null;
+      if (fillRaw?.trim().toLowerCase() === "none") {
+        return;
+      }
       const paths = parsePathData(rawPath, warnings);
       for (let pathIndex = 0; pathIndex < paths.length; pathIndex += 1) {
         const rawPoints = paths[pathIndex];
@@ -509,7 +520,7 @@ export const parseSvgDetectionFromString = (svgMarkup: string): SvgDetectionResu
             `path-${polygonCandidates.length + 1}-${pathIndex + 1}`,
           source: "path",
           points,
-          fill: element.getAttribute("fill") ?? style.get("fill") ?? null,
+          fill: fillRaw,
           stroke: element.getAttribute("stroke") ?? style.get("stroke") ?? null,
         });
       }

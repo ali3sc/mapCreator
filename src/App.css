@@ -1,6 +1,4 @@
 .app {
-  max-width: 1440px;
-  margin: 0 auto;
   padding: 24px;
   display: grid;
   grid-template-columns: minmax(0, clamp(340px, 38vw, 500px)) minmax(0, 1fr);

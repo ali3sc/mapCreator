@@ -18,6 +18,7 @@ type Props = {
   polygons: Polygon[];
   textPoints: TextPoint[];
   selectedPolygonId: number | null;
+  selectedPolygonIds: number[];
   selectedTextPointId: number | null;
   stageRef: RefObject<HTMLDivElement | null>;
   imageRef: RefObject<HTMLImageElement | null>;
@@ -27,7 +28,7 @@ type Props = {
   onOverlayMouseDown: (event: MouseEvent<SVGSVGElement>) => void;
   onOverlayMouseMove: (event: MouseEvent<SVGSVGElement>) => void;
   onOverlayMouseUp: (event: MouseEvent<SVGSVGElement>) => void;
-  onSelectPolygon: (polygonId: number) => void;
+  onSelectPolygon: (polygonId: number, additive: boolean) => void;
   onSelectTextPoint: (textPointId: number) => void;
   onSetDragState: (state: DragState) => void;
   onZoomChange: (value: number) => void;
@@ -46,6 +47,7 @@ export function MapStage({
   polygons,
   textPoints,
   selectedPolygonId,
+  selectedPolygonIds,
   selectedTextPointId,
   stageRef,
   imageRef,
@@ -158,7 +160,7 @@ export function MapStage({
                     points={convertPolygonToSvgPoints(polygon.points)}
                     className={[
                       "shape",
-                      polygon.id === selectedPolygonId ? "selected" : "",
+                      selectedPolygonIds.includes(polygon.id) ? "selected" : "",
                       polygon.enabled ? "" : "disabled",
                     ]
                       .join(" ")
@@ -166,7 +168,10 @@ export function MapStage({
                     style={{ strokeWidth: getPolygonStrokeWidth(polygon.area) }}
                     onClick={(event) => {
                       event.stopPropagation();
-                      onSelectPolygon(polygon.id);
+                      onSelectPolygon(
+                        polygon.id,
+                        event.shiftKey || event.metaKey || event.ctrlKey,
+                      );
                     }}
                   />
                 ))}
