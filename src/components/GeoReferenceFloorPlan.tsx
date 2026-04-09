@@ -37,6 +37,12 @@ type OverlayRect = {
   width: number;
   height: number;
 };
+type SearchResult = {
+  placeId: string;
+  displayName: string;
+  lat: number;
+  lon: number;
+};
 
 const CORNER_ORDER: CornerKey[] = [
   "topLeft",
@@ -102,6 +108,10 @@ export function GeoReferenceFloorPlan({
   const [pickedCorners, setPickedCorners] = useState<
     Partial<Record<CornerKey, PickedCorner>>
   >({});
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchStatus, setSearchStatus] = useState("");
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
 
   useEffect(() => {
     activePickingRef.current = activePicking;
@@ -135,6 +145,9 @@ export function GeoReferenceFloorPlan({
       center: [0, 0],
       zoom: 2,
       bearing: 0,
+      pitch: 0,
+      maxPitch: 0,
+      pitchWithRotate: false,
     });
     map.addControl(
       new maplibregl.NavigationControl({ visualizePitch: false }),
@@ -142,11 +155,64 @@ export function GeoReferenceFloorPlan({
     );
     map.dragRotate.enable();
     map.touchZoomRotate.enableRotation();
+    const mapWithOptionalPitchHandlers = map as maplibregl.Map & {
+      touchPitch?: { disable: () => void };
+      dragRotate: {
+        disablePitch?: () => void;
+      };
+      touchZoomRotate: {
+        disablePitch?: () => void;
+      };
+    };
+    mapWithOptionalPitchHandlers.touchPitch?.disable?.();
+    mapWithOptionalPitchHandlers.dragRotate.disablePitch?.();
+    mapWithOptionalPitchHandlers.touchZoomRotate.disablePitch?.();
+
+    // Make wheel/trackpad zoom gentler for precise alignment.
+    const scrollZoom = map.scrollZoom as maplibregl.ScrollZoomHandler & {
+      setWheelZoomRate?: (rate: number) => void;
+      setZoomRate?: (rate: number) => void;
+    };
+    if (typeof scrollZoom.setWheelZoomRate === "function") {
+      scrollZoom.setWheelZoomRate(1 / 900);
+    }
+    if (typeof scrollZoom.setZoomRate === "function") {
+      scrollZoom.setZoomRate(1 / 150);
+    }
+    const keepPitchFlat = () => {
+      if (map.getPitch() !== 0) {
+        map.setPitch(0);
+      }
+    };
+    map.on("pitch", keepPitchFlat);
     map.on("load", () => setMapLoaded(true));
-    map.on("rotate", () => setMapBearingState(map.getBearing()));
+    map.on("rotate", () => {
+      setMapBearingState(map.getBearing());
+      keepPitchFlat();
+    });
     mapRef.current = map;
 
+    const zoomInButton = mapContainerRef.current.querySelector<HTMLButtonElement>(
+      ".maplibregl-ctrl-zoom-in",
+    );
+    const zoomOutButton = mapContainerRef.current.querySelector<HTMLButtonElement>(
+      ".maplibregl-ctrl-zoom-out",
+    );
+    const handleFineZoom = (direction: 1 | -1) => (event: MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const nextZoom = clamp(map.getZoom() + direction * 0.05, 0, 22);
+      map.easeTo({ zoom: nextZoom, duration: 120 });
+    };
+    const onZoomIn = handleFineZoom(1);
+    const onZoomOut = handleFineZoom(-1);
+    zoomInButton?.addEventListener("click", onZoomIn, true);
+    zoomOutButton?.addEventListener("click", onZoomOut, true);
+
     return () => {
+      zoomInButton?.removeEventListener("click", onZoomIn, true);
+      zoomOutButton?.removeEventListener("click", onZoomOut, true);
+      map.off("pitch", keepPitchFlat);
       map.remove();
       mapRef.current = null;
     };
@@ -198,6 +264,80 @@ export function GeoReferenceFloorPlan({
       return;
     }
     map.setBearing(value);
+  };
+
+  const focusSearchResult = (result: SearchResult) => {
+    const map = mapRef.current;
+    if (!map) {
+      return;
+    }
+    map.flyTo({
+      center: [result.lon, result.lat],
+      zoom: Math.max(map.getZoom(), 17),
+      essential: true,
+    });
+    setSearchStatus(`Centered on: ${result.displayName}`);
+  };
+
+  const handleSearch = async () => {
+    const query = searchQuery.trim();
+    if (!query) {
+      setSearchStatus("Type a place or address to search.");
+      setSearchResults([]);
+      return;
+    }
+    setIsSearching(true);
+    setSearchStatus("Searching...");
+    try {
+      const params = new URLSearchParams({
+        q: query,
+        format: "jsonv2",
+        limit: "6",
+      });
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/search?${params.toString()}`,
+      );
+      if (!response.ok) {
+        throw new Error(`Search failed (${response.status}).`);
+      }
+      const payload = (await response.json()) as Array<{
+        place_id?: number | string;
+        display_name?: string;
+        lat?: string;
+        lon?: string;
+      }>;
+      const results = payload
+        .map((item) => {
+          const lat = Number(item.lat);
+          const lon = Number(item.lon);
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+            return null;
+          }
+          return {
+            placeId: String(item.place_id ?? `${lat}:${lon}`),
+            displayName: item.display_name ?? `${lat.toFixed(5)}, ${lon.toFixed(5)}`,
+            lat,
+            lon,
+          } satisfies SearchResult;
+        })
+        .filter((item): item is SearchResult => item !== null);
+
+      setSearchResults(results);
+      if (results.length === 0) {
+        setSearchStatus("No results found. Try a broader query.");
+        return;
+      }
+      focusSearchResult(results[0]);
+    } catch (error) {
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : "Search failed.";
+      setSearchStatus(message);
+      setSearchResults([]);
+    } finally {
+      setIsSearching(false);
+    }
   };
 
   const handleOverlayClick = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -356,6 +496,46 @@ export function GeoReferenceFloorPlan({
         <aside className="map-sidepanel">
           <h3>Map controls</h3>
           <div className="panel-block georef-transform-controls">
+            <label>
+              <span>Search location</span>
+              <div className="georef-search-row">
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      void handleSearch();
+                    }
+                  }}
+                  placeholder="Address, city, landmark..."
+                />
+                <button type="button" onClick={() => void handleSearch()} disabled={isSearching}>
+                  {isSearching ? "..." : "Search"}
+                </button>
+              </div>
+            </label>
+            {searchStatus ? (
+              <p className="muted" style={{ fontSize: 12, margin: 0 }}>
+                {searchStatus}
+              </p>
+            ) : null}
+            {searchResults.length > 1 ? (
+              <div className="georef-search-results">
+                {searchResults.slice(0, 5).map((result) => (
+                  <button
+                    key={result.placeId}
+                    type="button"
+                    className="georef-search-result-button"
+                    onClick={() => focusSearchResult(result)}
+                  >
+                    {result.displayName}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
             <label>
               <span>Overlay size</span>
               <input

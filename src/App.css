@@ -477,6 +477,30 @@ input[type='file'] {
   gap: 6px;
 }
 
+.georef-search-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+}
+
+.georef-search-row input {
+  min-width: 0;
+}
+
+.georef-search-results {
+  display: grid;
+  gap: 6px;
+  max-height: 148px;
+  overflow: auto;
+}
+
+.georef-search-result-button {
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.25;
+  padding: 6px 8px;
+}
+
 .georef-opacity-block {
   margin-top: 4px;
 }
