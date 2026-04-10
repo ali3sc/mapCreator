@@ -1905,6 +1905,9 @@ export function FloorplanApp() {
             <GeoReferenceFloorPlan
               key={imageUrl ?? "no-image"}
               imageUrl={imageUrl}
+              referenceImageSize={
+                imageSize.width > 0 && imageSize.height > 0 ? imageSize : null
+              }
               onClose={() => setIsGeoReferenceFloorPlanOpen(false)}
               onCornersPicked={handleCornersPicked}
             />

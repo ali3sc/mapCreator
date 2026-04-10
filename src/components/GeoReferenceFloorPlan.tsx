@@ -8,6 +8,7 @@ type CornerCoords = { lat: number; lon: number };
 
 type Props = {
   imageUrl: string | null;
+  referenceImageSize?: { width: number; height: number } | null;
   onClose: () => void;
   onCornersPicked: (corners: {
     geoCorners: {
@@ -84,6 +85,7 @@ const clamp = (value: number, min: number, max: number) =>
 
 export function GeoReferenceFloorPlan({
   imageUrl,
+  referenceImageSize = null,
   onClose,
   onCornersPicked,
 }: Props) {
@@ -97,7 +99,7 @@ export function GeoReferenceFloorPlan({
   const [overlayFit, setOverlayFit] = useState(0.8);
   const [overlayOpacity, setOverlayOpacity] = useState(0.72);
   const [mapBearing, setMapBearingState] = useState(0);
-  const [imageSize, setImageSize] = useState<{
+  const [loadedImageSize, setLoadedImageSize] = useState<{
     width: number;
     height: number;
   } | null>(null);
@@ -131,13 +133,24 @@ export function GeoReferenceFloorPlan({
       if (cancelled) return;
       const width = img.naturalWidth || 1024;
       const height = img.naturalHeight || 1024;
-      setImageSize({ width, height });
+      setLoadedImageSize({ width, height });
     };
     img.src = imageUrl;
     return () => {
       cancelled = true;
     };
   }, [imageUrl]);
+
+  const imageSize = useMemo(() => {
+    if (
+      referenceImageSize &&
+      referenceImageSize.width > 0 &&
+      referenceImageSize.height > 0
+    ) {
+      return referenceImageSize;
+    }
+    return loadedImageSize;
+  }, [loadedImageSize, referenceImageSize]);
 
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) {
