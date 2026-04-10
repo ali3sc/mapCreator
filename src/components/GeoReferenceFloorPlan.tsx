@@ -97,10 +97,14 @@ export function GeoReferenceFloorPlan({
   const [overlayFit, setOverlayFit] = useState(0.8);
   const [overlayOpacity, setOverlayOpacity] = useState(0.72);
   const [mapBearing, setMapBearingState] = useState(0);
-  const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(
-    null,
-  );
-  const [canvasSize, setCanvasSize] = useState<{ width: number; height: number }>({
+  const [imageSize, setImageSize] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
+  const [canvasSize, setCanvasSize] = useState<{
+    width: number;
+    height: number;
+  }>({
     width: 0,
     height: 0,
   });
@@ -148,6 +152,7 @@ export function GeoReferenceFloorPlan({
       pitch: 0,
       maxPitch: 0,
       pitchWithRotate: false,
+      rollEnabled: false,
     });
     map.addControl(
       new maplibregl.NavigationControl({ visualizePitch: false }),
@@ -192,12 +197,14 @@ export function GeoReferenceFloorPlan({
     });
     mapRef.current = map;
 
-    const zoomInButton = mapContainerRef.current.querySelector<HTMLButtonElement>(
-      ".maplibregl-ctrl-zoom-in",
-    );
-    const zoomOutButton = mapContainerRef.current.querySelector<HTMLButtonElement>(
-      ".maplibregl-ctrl-zoom-out",
-    );
+    const zoomInButton =
+      mapContainerRef.current.querySelector<HTMLButtonElement>(
+        ".maplibregl-ctrl-zoom-in",
+      );
+    const zoomOutButton =
+      mapContainerRef.current.querySelector<HTMLButtonElement>(
+        ".maplibregl-ctrl-zoom-out",
+      );
     const handleFineZoom = (direction: 1 | -1) => (event: MouseEvent) => {
       event.preventDefault();
       event.stopPropagation();
@@ -315,7 +322,8 @@ export function GeoReferenceFloorPlan({
           }
           return {
             placeId: String(item.place_id ?? `${lat}:${lon}`),
-            displayName: item.display_name ?? `${lat.toFixed(5)}, ${lon.toFixed(5)}`,
+            displayName:
+              item.display_name ?? `${lat.toFixed(5)}, ${lon.toFixed(5)}`,
             lat,
             lon,
           } satisfies SearchResult;
@@ -511,7 +519,11 @@ export function GeoReferenceFloorPlan({
                   }}
                   placeholder="Address, city, landmark..."
                 />
-                <button type="button" onClick={() => void handleSearch()} disabled={isSearching}>
+                <button
+                  type="button"
+                  onClick={() => void handleSearch()}
+                  disabled={isSearching}
+                >
                   {isSearching ? "..." : "Search"}
                 </button>
               </div>
@@ -561,10 +573,16 @@ export function GeoReferenceFloorPlan({
               />
             </label>
             <div className="georef-transform-row">
-              <button type="button" onClick={() => setMapBearing(mapBearing - 5)}>
+              <button
+                type="button"
+                onClick={() => setMapBearing(mapBearing - 5)}
+              >
                 Rotate map -5deg
               </button>
-              <button type="button" onClick={() => setMapBearing(mapBearing + 5)}>
+              <button
+                type="button"
+                onClick={() => setMapBearing(mapBearing + 5)}
+              >
                 Rotate map +5deg
               </button>
             </div>
@@ -589,7 +607,9 @@ export function GeoReferenceFloorPlan({
                     className="georef-corner-dot"
                     style={{ background: CORNER_COLORS[key] }}
                   />
-                  <span className="georef-corner-label">{CORNER_LABELS[key]}</span>
+                  <span className="georef-corner-label">
+                    {CORNER_LABELS[key]}
+                  </span>
                 </div>
                 <span className="muted georef-corner-coords">
                   {pickedCorners[key]
@@ -606,7 +626,9 @@ export function GeoReferenceFloorPlan({
                     type="button"
                     className={activePicking === key ? "active" : ""}
                     onClick={() =>
-                      setActivePicking((previous) => (previous === key ? null : key))
+                      setActivePicking((previous) =>
+                        previous === key ? null : key,
+                      )
                     }
                     disabled={!imageUrl || !mapLoaded}
                   >
@@ -627,8 +649,8 @@ export function GeoReferenceFloorPlan({
           </div>
 
           <p className="muted" style={{ fontSize: 12, margin: 0 }}>
-            During point-pick mode, click exactly on the overlay image to capture
-            both image pixel and map lat/lon for that point.
+            During point-pick mode, click exactly on the overlay image to
+            capture both image pixel and map lat/lon for that point.
           </p>
         </aside>
       </div>
