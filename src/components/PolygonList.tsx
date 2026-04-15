@@ -22,7 +22,7 @@ export function PolygonList({
       <div className="list-header">
         <h2>Detected polygons ({polygons.length})</h2>
         <p className="shortcut-hint">
-          Shortcuts: X toggle selected polygon, Esc clear selection.
+          See the keyboard shortcuts section for all hotkeys.
         </p>
       </div>
       <div className="button-group">

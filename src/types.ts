@@ -32,6 +32,7 @@ export type DragState = {
 
 export type CornerKey = "topLeft" | "topRight" | "bottomRight" | "bottomLeft";
 export type DetectionMode = "color" | "edge";
+export type PolygonShapeMode = "boundingBox" | "detected";
 export type SourceKind = "bitmap" | "svg";
 
 export type PixelCorners = Record<CornerKey, Point | null>;
@@ -39,6 +40,8 @@ export type GeoCorners = Record<CornerKey, GeoCorner>;
 
 export type DetectionSettings = {
   detectionMode: DetectionMode;
+  polygonShapeMode: PolygonShapeMode;
+  floodFillPreprocessEnabled: boolean;
   minArea: number;
   cannyLow: number;
   cannyHigh: number;

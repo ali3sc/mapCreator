@@ -33,6 +33,8 @@ import "../App.css";
 
 const DEFAULT_SETTINGS: DetectionSettings = {
   detectionMode: "color",
+  polygonShapeMode: "boundingBox",
+  floodFillPreprocessEnabled: false,
   minArea: 600,
   cannyLow: 70,
   cannyHigh: 180,
@@ -1678,6 +1680,29 @@ export function FloorplanApp() {
     setSettings((previous) => ({ ...previous, [key]: value }));
   };
 
+  const applyEdgeMapPreset = () => {
+    setSettings((previous) => ({
+      ...previous,
+      detectionMode: "edge",
+      polygonShapeMode: "detected",
+      floodFillPreprocessEnabled: true,
+      cannyLow: 35,
+      cannyHigh: 110,
+      minArea: Math.max(180, Math.round(previous.minArea * 0.45)),
+      minExtent: Math.min(previous.minExtent, 0.14),
+      textDentConcavityMax: Math.max(previous.textDentConcavityMax, 0.24),
+      textNotchCloseIterations: Math.max(previous.textNotchCloseIterations, 2),
+      textHoleFillMinArea: Math.max(previous.textHoleFillMinArea, 120),
+      textHoleFillAreaMultiplier: Math.max(
+        previous.textHoleFillAreaMultiplier,
+        3,
+      ),
+    }));
+    setStatus(
+      "Applied edge-map preset. Run Detect polygons and adjust Canny/min area if needed.",
+    );
+  };
+
   const togglePolygon = (polygonId: number) => {
     setPolygons((previous) =>
       previous.map((polygon) =>
@@ -1842,6 +1867,7 @@ export function FloorplanApp() {
         onGeoChange={updateGeoCorner}
         onSettingsChange={updateSetting}
         onDetect={detectPolygons}
+        onApplyEdgePreset={applyEdgeMapPreset}
         onExport={exportGeoJson}
         onOpenEditor={openMapEditor}
         onGeoReferenceFloorPlan={openGeoReferenceFloorPlan}

@@ -4,6 +4,7 @@ import type {
   DetectionMode,
   DetectionSettings,
   GeoCorners,
+  PolygonShapeMode,
 } from "../types";
 
 type Props = {
@@ -28,6 +29,7 @@ type Props = {
     value: DetectionSettings[K],
   ) => void;
   onDetect: () => void;
+  onApplyEdgePreset: () => void;
   onExport: () => void;
   onOpenEditor: () => void;
   onGeoReferenceFloorPlan: () => void;
@@ -44,6 +46,7 @@ export function SettingsPanel({
   onImageUpload,
   onSettingsChange,
   onDetect,
+  onApplyEdgePreset,
   onExport,
   onOpenEditor,
   onGeoReferenceFloorPlan,
@@ -132,6 +135,31 @@ export function SettingsPanel({
               <option value="color">Color only</option>
               <option value="edge">Edge only</option>
             </select>
+          </label>
+          <label>
+            <span>Polygon shape</span>
+            <select
+              value={settings.polygonShapeMode}
+              onChange={(event) =>
+                onSettingsChange(
+                  "polygonShapeMode",
+                  event.target.value as PolygonShapeMode,
+                )
+              }
+            >
+              <option value="boundingBox">Bounding box</option>
+              <option value="detected">Detected polygon</option>
+            </select>
+          </label>
+          <label>
+            <span>Preprocess with flood fill</span>
+            <input
+              type="checkbox"
+              checked={settings.floodFillPreprocessEnabled}
+              onChange={(event) =>
+                onSettingsChange("floodFillPreprocessEnabled", event.target.checked)
+              }
+            />
           </label>
           <label>
             <span>Min color saturation</span>
@@ -265,6 +293,13 @@ export function SettingsPanel({
         <div className="button-group">
           <button
             type="button"
+            onClick={onApplyEdgePreset}
+            disabled={!imageLoaded || isDetecting}
+          >
+            Apply edge-map preset
+          </button>
+          <button
+            type="button"
             onClick={onDetect}
             disabled={!imageLoaded || isDetecting || !cvReady}
           >
@@ -281,6 +316,28 @@ export function SettingsPanel({
             Open Map Editor
           </button>
         </div>
+      </div>
+
+      <div className="panel-block">
+        <h2>Keyboard shortcuts</h2>
+        <ul className="shortcut-list">
+          <li>
+            <span className="shortcut-key">R</span>
+            <span>Toggle rectangle text OCR mode.</span>
+          </li>
+          <li>
+            <span className="shortcut-key">T</span>
+            <span>Detect text in the selected polygon.</span>
+          </li>
+          <li>
+            <span className="shortcut-key">X</span>
+            <span>Toggle enabled/disabled for selected polygon or text point.</span>
+          </li>
+          <li>
+            <span className="shortcut-key">Esc</span>
+            <span>Clear selection and exit rectangle text mode.</span>
+          </li>
+        </ul>
       </div>
 
       <p className="status">{status}</p>

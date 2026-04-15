@@ -293,6 +293,34 @@ input[type='file'] {
   font-size: 13px;
 }
 
+.shortcut-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.shortcut-list li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.shortcut-key {
+  min-width: 44px;
+  border: 1px solid var(--panel-border-soft);
+  border-radius: 8px;
+  background: var(--panel-bg);
+  padding: 2px 8px;
+  text-align: center;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    "Liberation Mono", "Courier New", monospace;
+}
+
 .list-panel ul {
   margin: 0;
   padding: 0;

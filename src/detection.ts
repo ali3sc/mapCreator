@@ -17,7 +17,175 @@ type DetectParams = {
 
 type DetectResult = {
   polygons: Polygon[];
-  strategyLabel: "color regions" | "edge regions";
+  strategyLabel: string;
+};
+
+const clampToRange = (value: number, min: number, max: number) =>
+  Math.min(Math.max(value, min), max);
+
+const buildRoiMask = (
+  source: cv.Mat,
+  pixelCorners: PixelCorners,
+  clamp: (value: number, min: number, max: number) => number,
+) => {
+  const mask = cv.Mat.zeros(source.rows, source.cols, cv.CV_8UC1);
+  if (
+    !pixelCorners.topLeft ||
+    !pixelCorners.topRight ||
+    !pixelCorners.bottomRight ||
+    !pixelCorners.bottomLeft
+  ) {
+    mask.setTo(new cv.Scalar(255));
+    return mask;
+  }
+  const contourData = new Int32Array(
+    [
+      pixelCorners.topLeft,
+      pixelCorners.topRight,
+      pixelCorners.bottomRight,
+      pixelCorners.bottomLeft,
+    ].flatMap((point) => [
+      clamp(Math.round(point.x), 0, source.cols - 1),
+      clamp(Math.round(point.y), 0, source.rows - 1),
+    ]),
+  );
+  const roiContour = cv.matFromArray(4, 1, cv.CV_32SC2, contourData);
+  const roiContours = new cv.MatVector();
+  try {
+    roiContours.push_back(roiContour);
+    cv.fillPoly(mask, roiContours, new cv.Scalar(255));
+  } finally {
+    roiContour.delete();
+    roiContours.delete();
+  }
+  return mask;
+};
+
+const buildFloodFilledSource = ({
+  source,
+  settings,
+  pixelCorners,
+}: {
+  source: cv.Mat;
+  settings: DetectionSettings;
+  pixelCorners: PixelCorners;
+}): cv.Mat => {
+  const contourTouchesBorder = (
+    contour: cv.Mat,
+    width: number,
+    height: number,
+  ) => {
+    const data = contour.data32S;
+    for (let index = 0; index < data.length; index += 2) {
+      const x = data[index];
+      const y = data[index + 1];
+      if (x <= 0 || y <= 0 || x >= width - 1 || y >= height - 1) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const gray = new cv.Mat();
+  const blurred = new cv.Mat();
+  const edges = new cv.Mat();
+  const edgeDilated = new cv.Mat();
+  const edgeClosed = new cv.Mat();
+  const regionMask = new cv.Mat();
+  const componentMask = cv.Mat.zeros(source.rows, source.cols, cv.CV_8UC1);
+  const roiMask = buildRoiMask(source, pixelCorners, clampToRange);
+  const processed = source.clone();
+  const contours = new cv.MatVector();
+  const hierarchy = new cv.Mat();
+  const kernel = cv.Mat.ones(3, 3, cv.CV_8U);
+  const bridgeKernel = cv.Mat.ones(7, 7, cv.CV_8U);
+
+  try {
+    cv.cvtColor(source, gray, cv.COLOR_RGBA2GRAY);
+    cv.GaussianBlur(gray, blurred, new cv.Size(9, 9), 0);
+    cv.Canny(
+      blurred,
+      edges,
+      Math.max(8, Math.round(settings.cannyLow * 0.7)),
+      Math.max(24, Math.round(settings.cannyHigh * 0.75)),
+    );
+    cv.dilate(edges, edgeDilated, kernel, new cv.Point(-1, -1), 1);
+    cv.morphologyEx(
+      edgeDilated,
+      edgeClosed,
+      cv.MORPH_CLOSE,
+      bridgeKernel,
+      new cv.Point(-1, -1),
+      2,
+    );
+    cv.bitwise_not(edgeClosed, regionMask);
+    cv.bitwise_and(regionMask, roiMask, regionMask);
+    cv.morphologyEx(
+      regionMask,
+      regionMask,
+      cv.MORPH_OPEN,
+      kernel,
+      new cv.Point(-1, -1),
+      1,
+    );
+
+    cv.findContours(
+      regionMask,
+      contours,
+      hierarchy,
+      cv.RETR_EXTERNAL,
+      cv.CHAIN_APPROX_SIMPLE,
+    );
+
+    const minFillArea = Math.max(80, Math.round(settings.minArea * 0.2));
+    const maxFillArea = source.rows * source.cols * 0.4;
+    for (let index = 0; index < contours.size(); index += 1) {
+      const contour = contours.get(index);
+      const area = Math.abs(cv.contourArea(contour));
+      if (
+        area < minFillArea ||
+        area > maxFillArea ||
+        contourTouchesBorder(contour, source.cols, source.rows)
+      ) {
+        contour.delete();
+        continue;
+      }
+      componentMask.setTo(new cv.Scalar(0));
+      const oneContour = new cv.MatVector();
+      try {
+        oneContour.push_back(contour);
+        cv.drawContours(
+          componentMask,
+          oneContour,
+          0,
+          new cv.Scalar(255),
+          cv.FILLED,
+        );
+      } finally {
+        oneContour.delete();
+      }
+      const mean = cv.mean(source, componentMask);
+      processed.setTo(
+        new cv.Scalar(mean[0], mean[1], mean[2], mean[3]),
+        componentMask,
+      );
+      contour.delete();
+    }
+    return processed;
+  } finally {
+    gray.delete();
+    blurred.delete();
+    edges.delete();
+    edgeDilated.delete();
+    edgeClosed.delete();
+    regionMask.delete();
+    componentMask.delete();
+    roiMask.delete();
+    contours.delete();
+    hierarchy.delete();
+    kernel.delete();
+    bridgeKernel.delete();
+  }
 };
 
 export const detectPolygonsFromImageByColor = ({
@@ -132,6 +300,97 @@ export const detectPolygonsFromImageByColor = ({
     ];
   };
 
+  const contourToPolygonPoints = (contour: cv.Mat): Point[] => {
+    const data = contour.data32S;
+    const points: Point[] = [];
+    for (let index = 0; index < data.length; index += 2) {
+      points.push({ x: data[index], y: data[index + 1] });
+    }
+    return points;
+  };
+
+  const simplifyContourPolygonPoints = (
+    contour: cv.Mat,
+    maxVertices: number,
+  ): Point[] | null => {
+    const perimeter = cv.arcLength(contour, true);
+    if (!Number.isFinite(perimeter) || perimeter <= 0) {
+      return null;
+    }
+    const targetMaxVertices = Math.max(3, Math.round(maxVertices));
+    const approx = new cv.Mat();
+    try {
+      for (let pass = 0; pass < 8; pass += 1) {
+        const epsilon = Math.max(1, perimeter * (0.006 + pass * 0.006));
+        cv.approxPolyDP(contour, approx, epsilon, true);
+        const points = contourToPolygonPoints(approx);
+        if (points.length >= 3 && points.length <= targetMaxVertices) {
+          return points;
+        }
+      }
+      return null;
+    } finally {
+      approx.delete();
+    }
+  };
+
+  const getTextDentHealedContour = (
+    contour: cv.Mat,
+    contourArea: number,
+  ): { contour: cv.Mat | null; area: number } => {
+    if (settings.textDentConcavityMax <= 0 || contourArea <= 0) {
+      return { contour: null, area: contourArea };
+    }
+    const hull = new cv.Mat();
+    cv.convexHull(contour, hull, false, true);
+    const hullArea = Math.abs(cv.contourArea(hull));
+    if (!Number.isFinite(hullArea) || hullArea <= contourArea) {
+      hull.delete();
+      return { contour: null, area: contourArea };
+    }
+    const concavityRatio = (hullArea - contourArea) / hullArea;
+    if (concavityRatio <= settings.textDentConcavityMax) {
+      return { contour: hull, area: hullArea };
+    }
+    hull.delete();
+    return { contour: null, area: contourArea };
+  };
+
+  const buildPolygonGeometry = (
+    contour: cv.Mat,
+    rect: cv.Rect,
+    contourArea: number,
+  ): { points: Point[]; area: number } => {
+    const rectArea = rect.width * rect.height;
+    if (settings.polygonShapeMode === "boundingBox") {
+      return {
+        points: rectToPolygonPoints(rect),
+        area: rectArea,
+      };
+    }
+    const healed = getTextDentHealedContour(contour, contourArea);
+    const sourceContour = healed.contour ?? contour;
+    const sourceArea = healed.area;
+    try {
+      const simplifiedPoints = simplifyContourPolygonPoints(
+        sourceContour,
+        settings.maxComplexity,
+      );
+      if (!simplifiedPoints) {
+        return {
+          points: rectToPolygonPoints(rect),
+          area: rectArea,
+        };
+      }
+      return {
+        points: simplifiedPoints,
+        area: sourceArea,
+      };
+    } finally {
+      healed.contour?.delete();
+    }
+  };
+
   const isLikelyTextRegion = (
     contourArea: number,
     rect: cv.Rect,
@@ -159,10 +418,7 @@ export const detectPolygonsFromImageByColor = ({
     return false;
   };
 
-  const extractBoundingBoxPolygons = (
-    mask: cv.Mat,
-    source: cv.Mat,
-  ): Polygon[] => {
+  const extractPolygons = (mask: cv.Mat, source: cv.Mat): Polygon[] => {
     const contours = new cv.MatVector();
     const hierarchy = new cv.Mat();
     const polygons: Polygon[] = [];
@@ -205,10 +461,11 @@ export const detectPolygonsFromImageByColor = ({
           continue;
         }
 
+        const geometry = buildPolygonGeometry(contour, rect, contourArea);
         polygons.push({
           id: polygons.length + 1,
-          points: rectToPolygonPoints(rect),
-          area: rectArea,
+          points: geometry.points,
+          area: geometry.area,
           enabled: true,
         });
 
@@ -239,6 +496,9 @@ export const detectPolygonsFromImageByColor = ({
   let rgb: cv.Mat | null = null;
   let hsv: cv.Mat | null = null;
   let hsvChannels: cv.MatVector | null = null;
+  let satBlur: cv.Mat | null = null;
+  let satEdges: cv.Mat | null = null;
+  let combinedEdges: cv.Mat | null = null;
   let saturationMask: cv.Mat | null = null;
   let borderMask: cv.Mat | null = null;
   let backgroundColorMat: cv.Mat | null = null;
@@ -249,9 +509,13 @@ export const detectPolygonsFromImageByColor = ({
   let edgeBarrier: cv.Mat | null = null;
   let separatedMask: cv.Mat | null = null;
   let smallKernel: cv.Mat | null = null;
+  let workingSource: cv.Mat | null = null;
 
   try {
     source = cv.imread(canvas);
+    workingSource = settings.floodFillPreprocessEnabled
+      ? buildFloodFilledSource({ source, settings, pixelCorners })
+      : source;
     gray = new cv.Mat();
     blurred = new cv.Mat();
     edges = new cv.Mat();
@@ -259,6 +523,9 @@ export const detectPolygonsFromImageByColor = ({
     rgb = new cv.Mat();
     hsv = new cv.Mat();
     hsvChannels = new cv.MatVector();
+    satBlur = new cv.Mat();
+    satEdges = new cv.Mat();
+    combinedEdges = new cv.Mat();
     saturationMask = new cv.Mat();
     borderMask = new cv.Mat();
     backgroundColorMat = new cv.Mat();
@@ -270,22 +537,30 @@ export const detectPolygonsFromImageByColor = ({
     separatedMask = new cv.Mat();
     smallKernel = cv.Mat.ones(3, 3, cv.CV_8U);
 
-    cv.cvtColor(source, gray, cv.COLOR_RGBA2GRAY);
+    cv.cvtColor(workingSource, gray, cv.COLOR_RGBA2GRAY);
     cv.GaussianBlur(gray, blurred, new cv.Size(5, 5), 0);
     cv.Canny(blurred, edges, settings.cannyLow, settings.cannyHigh);
+
+    cv.cvtColor(workingSource, rgb, cv.COLOR_RGBA2RGB);
+    cv.cvtColor(rgb, hsv, cv.COLOR_RGB2HSV);
+    cv.split(hsv, hsvChannels);
+    const saturationChannel = hsvChannels.get(1);
+    cv.GaussianBlur(saturationChannel, satBlur, new cv.Size(5, 5), 0);
+    const saturationCannyLow = Math.max(8, Math.round(settings.cannyLow * 0.7));
+    const saturationCannyHigh = Math.max(
+      saturationCannyLow + 8,
+      Math.round(settings.cannyHigh * 0.85),
+    );
+    cv.Canny(satBlur, satEdges, saturationCannyLow, saturationCannyHigh);
+    cv.bitwise_or(edges, satEdges, combinedEdges);
     cv.morphologyEx(
-      edges,
+      combinedEdges,
       closedEdges,
       cv.MORPH_CLOSE,
       smallKernel,
       new cv.Point(-1, -1),
       2,
     );
-
-    cv.cvtColor(source, rgb, cv.COLOR_RGBA2RGB);
-    cv.cvtColor(rgb, hsv, cv.COLOR_RGB2HSV);
-    cv.split(hsv, hsvChannels);
-    const saturationChannel = hsvChannels.get(1);
     cv.threshold(
       saturationChannel,
       saturationMask,
@@ -297,13 +572,13 @@ export const detectPolygonsFromImageByColor = ({
 
     const borderInset = Math.max(
       4,
-      Math.floor(Math.min(source.rows, source.cols) * 0.05),
+      Math.floor(Math.min(workingSource.rows, workingSource.cols) * 0.05),
     );
-    borderMask = cv.Mat.zeros(source.rows, source.cols, cv.CV_8UC1);
+    borderMask = cv.Mat.zeros(workingSource.rows, workingSource.cols, cv.CV_8UC1);
     cv.rectangle(
       borderMask,
       new cv.Point(0, 0),
-      new cv.Point(source.cols - 1, source.rows - 1),
+      new cv.Point(workingSource.cols - 1, workingSource.rows - 1),
       new cv.Scalar(255),
       cv.FILLED,
     );
@@ -311,8 +586,8 @@ export const detectPolygonsFromImageByColor = ({
       borderMask,
       new cv.Point(borderInset, borderInset),
       new cv.Point(
-        source.cols - 1 - borderInset,
-        source.rows - 1 - borderInset,
+        workingSource.cols - 1 - borderInset,
+        workingSource.rows - 1 - borderInset,
       ),
       new cv.Scalar(0),
       cv.FILLED,
@@ -320,8 +595,8 @@ export const detectPolygonsFromImageByColor = ({
 
     const borderMean = cv.mean(rgb, borderMask);
     backgroundColorMat = new cv.Mat(
-      source.rows,
-      source.cols,
+      workingSource.rows,
+      workingSource.cols,
       cv.CV_8UC3,
       new cv.Scalar(borderMean[0], borderMean[1], borderMean[2], 0),
     );
@@ -358,14 +633,18 @@ export const detectPolygonsFromImageByColor = ({
     cv.bitwise_and(colorMask, edgeBarrier, separatedMask);
 
     const healKernel = cv.Mat.ones(5, 5, cv.CV_8U);
-    cv.morphologyEx(
-      separatedMask,
-      separatedMask,
-      cv.MORPH_CLOSE,
-      healKernel,
-      new cv.Point(-1, -1),
-      settings.textNotchCloseIterations,
-    );
+    if (settings.textNotchCloseIterations > 0) {
+      cv.morphologyEx(
+        separatedMask,
+        separatedMask,
+        cv.MORPH_CLOSE,
+        healKernel,
+        new cv.Point(-1, -1),
+        settings.textNotchCloseIterations,
+      );
+      // Prevent notch-healing from reconnecting neighboring regions.
+      cv.bitwise_and(separatedMask, edgeBarrier, separatedMask);
+    }
     healKernel.delete();
 
     const maxHoleArea = Math.max(
@@ -373,13 +652,18 @@ export const detectPolygonsFromImageByColor = ({
       settings.minArea * settings.textHoleFillAreaMultiplier,
     );
     fillSmallInteriorHoles(separatedMask, maxHoleArea);
-    applySelectionMask(separatedMask, source);
+    applySelectionMask(separatedMask, workingSource);
 
     return {
-      polygons: extractBoundingBoxPolygons(separatedMask, source),
-      strategyLabel: "color regions",
+      polygons: extractPolygons(separatedMask, workingSource),
+      strategyLabel: settings.floodFillPreprocessEnabled
+        ? "color regions (flood-fill preprocess)"
+        : "color regions",
     };
   } finally {
+    if (workingSource && source && workingSource !== source) {
+      workingSource.delete();
+    }
     source?.delete();
     gray?.delete();
     blurred?.delete();
@@ -388,6 +672,9 @@ export const detectPolygonsFromImageByColor = ({
     rgb?.delete();
     hsv?.delete();
     hsvChannels?.delete();
+    satBlur?.delete();
+    satEdges?.delete();
+    combinedEdges?.delete();
     saturationMask?.delete();
     borderMask?.delete();
     backgroundColorMat?.delete();
@@ -464,10 +751,147 @@ export const detectPolygonsFromImageByEdge = ({
     }
   };
 
-  const extractBoundingBoxPolygons = (
-    mask: cv.Mat,
-    source: cv.Mat,
-  ): Polygon[] => {
+  const fillSmallInteriorHoles = (mask: cv.Mat, maxHoleArea: number) => {
+    if (maxHoleArea <= 0) {
+      return;
+    }
+
+    const contours = new cv.MatVector();
+    const hierarchy = new cv.Mat();
+    try {
+      cv.findContours(
+        mask,
+        contours,
+        hierarchy,
+        cv.RETR_CCOMP,
+        cv.CHAIN_APPROX_SIMPLE,
+      );
+
+      const hierarchyData = hierarchy.data32S;
+      for (let index = 0; index < contours.size(); index += 1) {
+        const parentIndex = hierarchyData[index * 4 + 3];
+        if (parentIndex < 0) {
+          continue;
+        }
+
+        const contour = contours.get(index);
+        const area = Math.abs(cv.contourArea(contour));
+        if (area <= maxHoleArea) {
+          cv.drawContours(mask, contours, index, new cv.Scalar(255), cv.FILLED);
+        }
+        contour.delete();
+      }
+    } finally {
+      contours.delete();
+      hierarchy.delete();
+    }
+  };
+
+  const rectToPolygonPoints = (rect: cv.Rect): Point[] => {
+    const x1 = rect.x;
+    const y1 = rect.y;
+    const x2 = rect.x + rect.width;
+    const y2 = rect.y + rect.height;
+    return [
+      { x: x1, y: y1 },
+      { x: x2, y: y1 },
+      { x: x2, y: y2 },
+      { x: x1, y: y2 },
+    ];
+  };
+
+  const contourToPolygonPoints = (contour: cv.Mat): Point[] => {
+    const data = contour.data32S;
+    const points: Point[] = [];
+    for (let index = 0; index < data.length; index += 2) {
+      points.push({ x: data[index], y: data[index + 1] });
+    }
+    return points;
+  };
+
+  const simplifyContourPolygonPoints = (
+    contour: cv.Mat,
+    maxVertices: number,
+  ): Point[] | null => {
+    const perimeter = cv.arcLength(contour, true);
+    if (!Number.isFinite(perimeter) || perimeter <= 0) {
+      return null;
+    }
+    const targetMaxVertices = Math.max(3, Math.round(maxVertices));
+    const approx = new cv.Mat();
+    try {
+      for (let pass = 0; pass < 8; pass += 1) {
+        const epsilon = Math.max(1, perimeter * (0.006 + pass * 0.006));
+        cv.approxPolyDP(contour, approx, epsilon, true);
+        const points = contourToPolygonPoints(approx);
+        if (points.length >= 3 && points.length <= targetMaxVertices) {
+          return points;
+        }
+      }
+      return null;
+    } finally {
+      approx.delete();
+    }
+  };
+
+  const getTextDentHealedContour = (
+    contour: cv.Mat,
+    contourArea: number,
+  ): { contour: cv.Mat | null; area: number } => {
+    if (settings.textDentConcavityMax <= 0 || contourArea <= 0) {
+      return { contour: null, area: contourArea };
+    }
+    const hull = new cv.Mat();
+    cv.convexHull(contour, hull, false, true);
+    const hullArea = Math.abs(cv.contourArea(hull));
+    if (!Number.isFinite(hullArea) || hullArea <= contourArea) {
+      hull.delete();
+      return { contour: null, area: contourArea };
+    }
+    const concavityRatio = (hullArea - contourArea) / hullArea;
+    if (concavityRatio <= settings.textDentConcavityMax) {
+      return { contour: hull, area: hullArea };
+    }
+    hull.delete();
+    return { contour: null, area: contourArea };
+  };
+
+  const buildPolygonGeometry = (
+    contour: cv.Mat,
+    rect: cv.Rect,
+    contourArea: number,
+  ): { points: Point[]; area: number } => {
+    const rectArea = rect.width * rect.height;
+    if (settings.polygonShapeMode === "boundingBox") {
+      return {
+        points: rectToPolygonPoints(rect),
+        area: rectArea,
+      };
+    }
+    const healed = getTextDentHealedContour(contour, contourArea);
+    const sourceContour = healed.contour ?? contour;
+    const sourceArea = healed.area;
+    try {
+      const simplifiedPoints = simplifyContourPolygonPoints(
+        sourceContour,
+        settings.maxComplexity,
+      );
+      if (!simplifiedPoints) {
+        return {
+          points: rectToPolygonPoints(rect),
+          area: rectArea,
+        };
+      }
+      return {
+        points: simplifiedPoints,
+        area: sourceArea,
+      };
+    } finally {
+      healed.contour?.delete();
+    }
+  };
+
+  const extractPolygons = (mask: cv.Mat, source: cv.Mat): Polygon[] => {
     const contours = new cv.MatVector();
     const hierarchy = new cv.Mat();
     const polygons: Polygon[] = [];
@@ -481,34 +905,99 @@ export const detectPolygonsFromImageByEdge = ({
         cv.CHAIN_APPROX_SIMPLE,
       );
 
-      const maxAllowedArea = source.rows * source.cols * 0.9;
+      const canvasArea = source.rows * source.cols;
+      const maxAllowedArea = canvasArea * 0.9;
+      const maxLeakyBorderArea = canvasArea * 0.28;
+      const candidates: Array<{
+        contour: cv.Mat;
+        contourArea: number;
+        rect: cv.Rect;
+        rectArea: number;
+        extent: number;
+        touchesBorder: boolean;
+      }> = [];
       for (let index = 0; index < contours.size(); index += 1) {
         const contour = contours.get(index);
         const contourArea = Math.abs(cv.contourArea(contour));
         const rect = cv.boundingRect(contour);
-        const rectArea = rect.width * rect.height;
+        const rectArea = Math.max(1, rect.width * rect.height);
+        const extent = contourArea / rectArea;
+        const touchesBorder = contourTouchesBorder(contour, source.cols, source.rows);
+        candidates.push({
+          contour,
+          contourArea,
+          rect,
+          rectArea,
+          extent,
+          touchesBorder,
+        });
 
         if (
           contourArea < settings.minArea ||
           contourArea > maxAllowedArea ||
-          contourTouchesBorder(contour, source.cols, source.rows)
+          rect.width < 3 ||
+          rect.height < 3 ||
+          extent < Math.max(0.05, settings.minExtent * 0.35)
         ) {
-          contour.delete();
+          continue;
+        }
+        // Keep border-adjacent regions when they are plausibly bounded polygons,
+        // but reject huge border-leaking blobs from unclosed edges.
+        if (touchesBorder && contourArea > maxLeakyBorderArea) {
           continue;
         }
 
+        const geometry = buildPolygonGeometry(contour, rect, contourArea);
         polygons.push({
           id: polygons.length + 1,
-          points: [
-            { x: rect.x, y: rect.y },
-            { x: rect.x + rect.width, y: rect.y },
-            { x: rect.x + rect.width, y: rect.y + rect.height },
-            { x: rect.x, y: rect.y + rect.height },
-          ],
-          area: rectArea,
+          points: geometry.points,
+          area: geometry.area,
           enabled: true,
         });
-        contour.delete();
+      }
+
+      if (polygons.length === 0 && candidates.length > 0) {
+        const largestContour = candidates.reduce((largest, current) =>
+          current.contourArea > largest.contourArea ? current : largest,
+        );
+        const isLikelyOutsideLeak =
+          largestContour.touchesBorder && largestContour.contourArea > canvasArea * 0.75;
+
+        for (const candidate of candidates) {
+          if (candidate.contourArea < Math.max(40, settings.minArea * 0.25)) {
+            continue;
+          }
+          if (
+            isLikelyOutsideLeak &&
+            candidate.contourArea === largestContour.contourArea &&
+            candidate.touchesBorder
+          ) {
+            continue;
+          }
+          if (
+            candidate.rect.width < 2 ||
+            candidate.rect.height < 2 ||
+            candidate.extent < 0.015 ||
+            candidate.contourArea > canvasArea * 0.98
+          ) {
+            continue;
+          }
+          const geometry = buildPolygonGeometry(
+            candidate.contour,
+            candidate.rect,
+            candidate.contourArea,
+          );
+          polygons.push({
+            id: polygons.length + 1,
+            points: geometry.points,
+            area: geometry.area,
+            enabled: true,
+          });
+        }
+      }
+
+      for (const candidate of candidates) {
+        candidate.contour.delete();
       }
     } finally {
       contours.delete();
@@ -531,33 +1020,76 @@ export const detectPolygonsFromImageByEdge = ({
   let gray: cv.Mat | null = null;
   let blurred: cv.Mat | null = null;
   let edges: cv.Mat | null = null;
+  let edgeDilated: cv.Mat | null = null;
   let closedEdges: cv.Mat | null = null;
+  let edgeBridgeHorizontal: cv.Mat | null = null;
+  let edgeBridgeVertical: cv.Mat | null = null;
   let regionMask: cv.Mat | null = null;
   let denoisedMask: cv.Mat | null = null;
+  let rescueClosedEdges: cv.Mat | null = null;
+  let rescueBridgeHorizontal: cv.Mat | null = null;
+  let rescueBridgeVertical: cv.Mat | null = null;
+  let rescueRegionMask: cv.Mat | null = null;
+  let rescueDenoisedMask: cv.Mat | null = null;
   let kernel: cv.Mat | null = null;
+  let bridgeKernel: cv.Mat | null = null;
+  let workingSource: cv.Mat | null = null;
 
   try {
     source = cv.imread(canvas);
+    workingSource = settings.floodFillPreprocessEnabled
+      ? buildFloodFilledSource({ source, settings, pixelCorners })
+      : source;
     gray = new cv.Mat();
     blurred = new cv.Mat();
     edges = new cv.Mat();
+    edgeDilated = new cv.Mat();
     closedEdges = new cv.Mat();
+    edgeBridgeHorizontal = new cv.Mat();
+    edgeBridgeVertical = new cv.Mat();
     regionMask = new cv.Mat();
     denoisedMask = new cv.Mat();
+    rescueClosedEdges = new cv.Mat();
+    rescueBridgeHorizontal = new cv.Mat();
+    rescueBridgeVertical = new cv.Mat();
+    rescueRegionMask = new cv.Mat();
+    rescueDenoisedMask = new cv.Mat();
     kernel = cv.Mat.ones(3, 3, cv.CV_8U);
+    bridgeKernel = cv.Mat.ones(5, 5, cv.CV_8U);
 
-    cv.cvtColor(source, gray, cv.COLOR_RGBA2GRAY);
+    cv.cvtColor(workingSource, gray, cv.COLOR_RGBA2GRAY);
     cv.GaussianBlur(gray, blurred, new cv.Size(5, 5), 0);
     cv.Canny(blurred, edges, settings.cannyLow, settings.cannyHigh);
+    cv.dilate(edges, edgeDilated, kernel, new cv.Point(-1, -1), 1);
     cv.morphologyEx(
-      edges,
+      edgeDilated,
       closedEdges,
       cv.MORPH_CLOSE,
-      kernel,
+      bridgeKernel,
       new cv.Point(-1, -1),
       2,
     );
-    cv.bitwise_not(closedEdges, regionMask);
+    const horizontalKernel = cv.Mat.ones(1, 9, cv.CV_8U);
+    cv.morphologyEx(
+      closedEdges,
+      edgeBridgeHorizontal,
+      cv.MORPH_CLOSE,
+      horizontalKernel,
+      new cv.Point(-1, -1),
+      1,
+    );
+    horizontalKernel.delete();
+    const verticalKernel = cv.Mat.ones(9, 1, cv.CV_8U);
+    cv.morphologyEx(
+      edgeBridgeHorizontal,
+      edgeBridgeVertical,
+      cv.MORPH_CLOSE,
+      verticalKernel,
+      new cv.Point(-1, -1),
+      1,
+    );
+    verticalKernel.delete();
+    cv.bitwise_not(edgeBridgeVertical, regionMask);
     cv.morphologyEx(
       regionMask,
       denoisedMask,
@@ -566,21 +1098,134 @@ export const detectPolygonsFromImageByEdge = ({
       new cv.Point(-1, -1),
       1,
     );
-    applySelectionMask(denoisedMask, source);
+    const healKernel = cv.Mat.ones(5, 5, cv.CV_8U);
+    cv.morphologyEx(
+      denoisedMask,
+      denoisedMask,
+      cv.MORPH_CLOSE,
+      healKernel,
+      new cv.Point(-1, -1),
+      settings.textNotchCloseIterations,
+    );
+    healKernel.delete();
+    const maxHoleArea = Math.max(
+      settings.textHoleFillMinArea,
+      settings.minArea * settings.textHoleFillAreaMultiplier,
+    );
+    fillSmallInteriorHoles(denoisedMask, maxHoleArea);
+    applySelectionMask(denoisedMask, workingSource);
+    const primaryPolygons = extractPolygons(denoisedMask, workingSource);
+    if (primaryPolygons.length > 0) {
+      return {
+        polygons: primaryPolygons,
+        strategyLabel: settings.floodFillPreprocessEnabled
+          ? "edge regions (flood-fill preprocess)"
+          : "edge regions",
+      };
+    }
+
+    // Rescue pass for maps with thin, fragmented boundaries.
+    const rescueKernel = cv.Mat.ones(9, 9, cv.CV_8U);
+    cv.morphologyEx(
+      edgeDilated,
+      rescueClosedEdges,
+      cv.MORPH_CLOSE,
+      rescueKernel,
+      new cv.Point(-1, -1),
+      3,
+    );
+    rescueKernel.delete();
+    const rescueHorizontalKernel = cv.Mat.ones(1, 15, cv.CV_8U);
+    cv.morphologyEx(
+      rescueClosedEdges,
+      rescueBridgeHorizontal,
+      cv.MORPH_CLOSE,
+      rescueHorizontalKernel,
+      new cv.Point(-1, -1),
+      2,
+    );
+    rescueHorizontalKernel.delete();
+    const rescueVerticalKernel = cv.Mat.ones(15, 1, cv.CV_8U);
+    cv.morphologyEx(
+      rescueBridgeHorizontal,
+      rescueBridgeVertical,
+      cv.MORPH_CLOSE,
+      rescueVerticalKernel,
+      new cv.Point(-1, -1),
+      2,
+    );
+    rescueVerticalKernel.delete();
+    cv.bitwise_not(rescueBridgeVertical, rescueRegionMask);
+    cv.morphologyEx(
+      rescueRegionMask,
+      rescueDenoisedMask,
+      cv.MORPH_OPEN,
+      kernel,
+      new cv.Point(-1, -1),
+      1,
+    );
+    cv.morphologyEx(
+      rescueDenoisedMask,
+      rescueDenoisedMask,
+      cv.MORPH_CLOSE,
+      bridgeKernel,
+      new cv.Point(-1, -1),
+      Math.max(2, settings.textNotchCloseIterations),
+    );
+    fillSmallInteriorHoles(
+      rescueDenoisedMask,
+      Math.max(maxHoleArea, settings.minArea * settings.textHoleFillAreaMultiplier * 1.5),
+    );
+    applySelectionMask(rescueDenoisedMask, workingSource);
+    const rescuePolygons = extractPolygons(rescueDenoisedMask, workingSource);
+    if (rescuePolygons.length > 0) {
+      return {
+        polygons: rescuePolygons,
+        strategyLabel: settings.floodFillPreprocessEnabled
+          ? "edge regions (flood-fill preprocess rescue)"
+          : "edge regions (rescue)",
+      };
+    }
+
+    const colorFallback = detectPolygonsFromImageByColor({
+      canvas,
+      image,
+      imageSize,
+      settings,
+      pixelCorners,
+    });
+    if (colorFallback.polygons.length > 0) {
+      return {
+        polygons: colorFallback.polygons,
+        strategyLabel: "edge regions (fallback: color regions)",
+      };
+    }
 
     return {
-      polygons: extractBoundingBoxPolygons(denoisedMask, source),
+      polygons: [],
       strategyLabel: "edge regions",
     };
   } finally {
+    if (workingSource && source && workingSource !== source) {
+      workingSource.delete();
+    }
     source?.delete();
     gray?.delete();
     blurred?.delete();
     edges?.delete();
+    edgeDilated?.delete();
     closedEdges?.delete();
+    edgeBridgeHorizontal?.delete();
+    edgeBridgeVertical?.delete();
     regionMask?.delete();
     denoisedMask?.delete();
+    rescueClosedEdges?.delete();
+    rescueBridgeHorizontal?.delete();
+    rescueBridgeVertical?.delete();
+    rescueRegionMask?.delete();
+    rescueDenoisedMask?.delete();
     kernel?.delete();
+    bridgeKernel?.delete();
   }
 };
 

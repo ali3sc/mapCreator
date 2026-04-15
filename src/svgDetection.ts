@@ -158,7 +158,10 @@ const parseTransform = (
         e: -cx,
         f: -cy,
       };
-      next = multiplyMatrix(translateTo, multiplyMatrix(rotateMat, translateBack));
+      next = multiplyMatrix(
+        translateTo,
+        multiplyMatrix(rotateMat, translateBack),
+      );
     } else {
       warnings.add(`Unsupported transform "${fn}" skipped.`);
       continue;
@@ -200,16 +203,13 @@ const parsePoints = (rawPoints: string): Point[] => {
   return points;
 };
 
-const parsePathData = (
-  rawPath: string,
-  warnings: Set<string>,
-): Point[][] => {
+const parsePathData = (rawPath: string, warnings: Set<string>): Point[][] => {
   if (!rawPath.trim()) {
     return [];
   }
-  const tokens = [...rawPath.matchAll(/[a-zA-Z]|-?\d*\.?\d+(?:e[-+]?\d+)?/gi)].map(
-    (match) => match[0],
-  );
+  const tokens = [
+    ...rawPath.matchAll(/[a-zA-Z]|-?\d*\.?\d+(?:e[-+]?\d+)?/gi),
+  ].map((match) => match[0]);
   const paths: Point[][] = [];
   let index = 0;
   let current: Point = { x: 0, y: 0 };
@@ -403,7 +403,9 @@ const distanceSq = (left: Point, right: Point) => {
   return dx * dx + dy * dy;
 };
 
-export const parseSvgDetectionFromString = (svgMarkup: string): SvgDetectionResult => {
+export const parseSvgDetectionFromString = (
+  svgMarkup: string,
+): SvgDetectionResult => {
   const parser = new DOMParser();
   const document = parser.parseFromString(svgMarkup, "image/svg+xml");
   const root = document.documentElement;
@@ -413,7 +415,8 @@ export const parseSvgDetectionFromString = (svgMarkup: string): SvgDetectionResu
 
   const warnings = new Set<string>();
   const viewBox = parseViewBox(root.getAttribute("viewBox"));
-  const width = toFiniteNumber(root.getAttribute("width")) ?? viewBox?.width ?? 0;
+  const width =
+    toFiniteNumber(root.getAttribute("width")) ?? viewBox?.width ?? 0;
   const height =
     toFiniteNumber(root.getAttribute("height")) ?? viewBox?.height ?? 0;
 
@@ -426,7 +429,9 @@ export const parseSvgDetectionFromString = (svgMarkup: string): SvgDetectionResu
     } else {
       effectiveWidth = 1000;
       effectiveHeight = 1000;
-      warnings.add("SVG has no explicit size or viewBox. Using 1000x1000 fallback.");
+      warnings.add(
+        "SVG has no explicit size or viewBox. Using 1000x1000 fallback.",
+      );
     }
   }
 
@@ -446,7 +451,11 @@ export const parseSvgDetectionFromString = (svgMarkup: string): SvgDetectionResu
     }
 
     const style = parseStyle(element.getAttribute("style"));
-    const display = (element.getAttribute("display") ?? style.get("display") ?? "")
+    const display = (
+      element.getAttribute("display") ??
+      style.get("display") ??
+      ""
+    )
       .toLowerCase()
       .trim();
     const visibility = (
@@ -460,7 +469,10 @@ export const parseSvgDetectionFromString = (svgMarkup: string): SvgDetectionResu
       return;
     }
 
-    const localTransform = parseTransform(element.getAttribute("transform"), warnings);
+    const localTransform = parseTransform(
+      element.getAttribute("transform"),
+      warnings,
+    );
     const transform = multiplyMatrix(inheritedTransform, localTransform);
 
     if (lowerTag === "rect") {
@@ -475,29 +487,38 @@ export const parseSvgDetectionFromString = (svgMarkup: string): SvgDetectionResu
           { x: x + w, y: y + h },
           { x, y: y + h },
         ];
-        const points = rawPoints.map((point) => transformPoint(point, transform));
+        const points = rawPoints.map((point) =>
+          transformPoint(point, transform),
+        );
         if (computeArea(points) > 1) {
           polygonCandidates.push({
-            id: element.getAttribute("id") ?? `rect-${polygonCandidates.length + 1}`,
+            id:
+              element.getAttribute("id") ??
+              `rect-${polygonCandidates.length + 1}`,
             source: "rect",
             points,
             fill: element.getAttribute("fill") ?? style.get("fill") ?? null,
-            stroke: element.getAttribute("stroke") ?? style.get("stroke") ?? null,
+            stroke:
+              element.getAttribute("stroke") ?? style.get("stroke") ?? null,
           });
         }
       }
     } else if (lowerTag === "polygon") {
       const rawPoints = parsePoints(element.getAttribute("points") ?? "");
       if (rawPoints.length >= 3) {
-        const points = rawPoints.map((point) => transformPoint(point, transform));
+        const points = rawPoints.map((point) =>
+          transformPoint(point, transform),
+        );
         if (computeArea(points) > 1) {
           polygonCandidates.push({
             id:
-              element.getAttribute("id") ?? `polygon-${polygonCandidates.length + 1}`,
+              element.getAttribute("id") ??
+              `polygon-${polygonCandidates.length + 1}`,
             source: "polygon",
             points,
             fill: element.getAttribute("fill") ?? style.get("fill") ?? null,
-            stroke: element.getAttribute("stroke") ?? style.get("stroke") ?? null,
+            stroke:
+              element.getAttribute("stroke") ?? style.get("stroke") ?? null,
           });
         }
       }
@@ -510,7 +531,9 @@ export const parseSvgDetectionFromString = (svgMarkup: string): SvgDetectionResu
       const paths = parsePathData(rawPath, warnings);
       for (let pathIndex = 0; pathIndex < paths.length; pathIndex += 1) {
         const rawPoints = paths[pathIndex];
-        const points = rawPoints.map((point) => transformPoint(point, transform));
+        const points = rawPoints.map((point) =>
+          transformPoint(point, transform),
+        );
         if (computeArea(points) <= 1) {
           continue;
         }
